@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { fetchDiscountEligibilities, updateDiscountEligibility } from '../../api.js';
 import { eligibilityChanged, saveEligibilityChanges } from '../../utils/eligibility.js';
 
-export default function DiscountEligibility({ onBusyChange, onSaved, renderCatalog }) {
+export default function DiscountEligibility({ onBusyChange, onSaved, renderCatalog, disabled = false }) {
   const [original, setOriginal] = useState([]);
   const [drafts, setDrafts] = useState([]);
   const [status, setStatus] = useState('loading');
@@ -51,13 +51,13 @@ export default function DiscountEligibility({ onBusyChange, onSaved, renderCatal
   return <section aria-label="Catalog discount settings">
     <p>Use the Student Discount and Employee Discount checkboxes in the catalog below. Eligibility applies to the whole category: changing one product updates every product in the same category. Click Save discount eligibility to apply changes.</p>
     <div>
-      <fieldset className="eligibility-fieldset" disabled={busy}>
-        {renderCatalog({ rows: drafts, disabled: busy || status !== 'ready', onChange: change })}
+      <fieldset className="eligibility-fieldset" disabled={busy || disabled}>
+        {renderCatalog({ rows: drafts, disabled: busy || disabled || status !== 'ready', onChange: change })}
         <p role="status" aria-live="polite">{message}</p>
-        {status === 'error' && <button type="button" onClick={() => setReload((value) => value + 1)}>Retry loading discount settings</button>}
+        {status === 'error' && <button type="button" disabled={disabled} onClick={() => setReload((value) => value + 1)}>Retry loading discount settings</button>}
         {status === 'ready' && <div className="eligibility-actions">
-          <button type="button" onClick={save} disabled={!dirty}>{busy ? 'Saving...' : 'Save discount eligibility'}</button>
-          <button type="button" disabled={!dirty} onClick={() => { setDrafts(original.map((row) => ({ ...row }))); setFailures([]); setMessage('Unsaved changes discarded.'); }}>Discard unsaved changes</button>
+          <button type="button" onClick={save} disabled={!dirty || disabled}>{busy ? 'Saving...' : 'Save discount eligibility'}</button>
+          <button type="button" disabled={!dirty || disabled} onClick={() => { setDrafts(original.map((row) => ({ ...row }))); setFailures([]); setMessage('Unsaved changes discarded.'); }}>Discard unsaved changes</button>
         </div>}
       </fieldset>
     </div>

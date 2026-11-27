@@ -4,10 +4,13 @@ import CatalogForm from './manager/CatalogForm.jsx';
 
 import BundleForm from './manager/BundleForm.jsx';
 import CatalogList from './manager/CatalogList.jsx';
+import PriceChangeForm from './manager/PriceChangeForm.jsx';
+import DiscountRules from './manager/DiscountRules.jsx';
 
 const actions = [
   { value: 'add', label: 'Add to Catalog' },
   { value: 'edit', label: 'Edit Catalog' },
+  { value: 'price', label: 'Change Item Price' },
   { value: 'remove', label: 'Remove From Catalog' },
   { value: 'bundles', label: 'Manage Multi-Buy Bundles' },
 ];
@@ -19,7 +22,8 @@ export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, c
     <p className="eyebrow">MANAGER WORKSPACE</p>
     <h1 id="manager-heading">Catalog Management</h1>
     <p>Manage catalog items and create named course supply kits.</p>
-    <DiscountEligibility onBusyChange={setSaving} onSaved={onDiscountsSaved}
+    <DiscountRules disabled={saving} onBusyChange={setSaving} onSaved={onDiscountsSaved} />
+    <DiscountEligibility disabled={saving} onBusyChange={setSaving} onSaved={onDiscountsSaved}
       renderCatalog={(eligibility) => <CatalogList catalog={catalog} status={status} error={error} eligibility={eligibility} />} />
     <div className="manager-actions" role="group" aria-label="Catalog action">
       {actions.map((entry) => <button key={entry.value} type="button"
@@ -27,7 +31,9 @@ export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, c
         onClick={() => setAction(entry.value)}>{entry.label}</button>)}
     </div>
     <div className="manager-form-panel">
-      {action === 'bundles' ? (
+      {action === 'price' ? (
+        <PriceChangeForm key={action} catalog={catalog} status={status} onSaved={onSaved} onBusyChange={setSaving} />
+      ) : action === 'bundles' ? (
         <BundleForm catalog={catalog} status={status} error={error} onBusyChange={setSaving} />
       ) : (
         <CatalogForm key={action} action={action} onSaved={onSaved} embedded onBusyChange={setSaving} />

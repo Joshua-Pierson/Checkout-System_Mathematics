@@ -101,24 +101,25 @@ def calculate_cart():
             
             cursor.execute("SELECT name, unit_price, tax_rate, category FROM inventory WHERE item_id = %s", (item_id,))
             db_item = cursor.fetchone()
-            
-            if db_item:
-                price = float(db_item["unit_price"])
-                rule = multibuy_rules.get(item_id)
-                line_tot, bundle_applied = apply_multibuy(price, quantity, rule)
-                
-                receipt_items.append({
-                    "item_id": item_id,
-                    "name": db_item["name"],
-                    "category": db_item["category"],
-                    "price": price,
-                    "quantity": quantity,
-                    "line_total": line_tot,
-                    "bundle_applied": bundle_applied,
-                    "bundle_trigger": rule["trigger"] if bundle_applied else None,
-                    "bundle_price": rule["price"] if bundle_applied else None,
-                    "tax_rate": float(db_item["tax_rate"])
-                })
+            if not db_item:
+                return jsonify({"status": "error", "message": f"Item {item_id} not found."}), 404
+
+            price = float(db_item["unit_price"])
+            rule = multibuy_rules.get(item_id)
+            line_tot, bundle_applied = apply_multibuy(price, quantity, rule)
+
+            receipt_items.append({
+                "item_id": item_id,
+                "name": db_item["name"],
+                "category": db_item["category"],
+                "price": price,
+                "quantity": quantity,
+                "line_total": line_tot,
+                "bundle_applied": bundle_applied,
+                "bundle_trigger": rule["trigger"] if bundle_applied else None,
+                "bundle_price": rule["price"] if bundle_applied else None,
+                "tax_rate": float(db_item["tax_rate"])
+            })
 
         eligibility_map = discount_dao_manager.get_eligibility_map()
         discount_rules = discount_dao_manager.get_discount_rules()
