@@ -1,3 +1,4 @@
+import { useStaffAuth } from '../StaffAuth.jsx';
 import DiscountEligibility from './manager/DiscountEligibility.jsx';
 import { useState } from 'react';
 import CatalogForm from './manager/CatalogForm.jsx';
@@ -15,6 +16,8 @@ const actions = [
 export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, catalog, status, error }) {
   const [action, setAction] = useState('add');
   const [saving, setSaving] = useState(false);
+  const { isManager } = useStaffAuth();
+  if (!isManager) return <p role="alert">Manager login is required to use these tools.</p>;
   return <>
     <p className="eyebrow">MANAGER WORKSPACE</p>
     <h1 id="manager-heading">Catalog Management</h1>

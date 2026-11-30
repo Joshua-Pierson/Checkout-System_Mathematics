@@ -153,3 +153,9 @@ tbody tr:hover { background: #fbfdf9; }
 .staff-removal-dialog::backdrop { background:rgb(12 35 24 / 55%); }
 .staff-removal-dialog button { margin:8px 8px 0 0; }
 .staff-removal-dialog .staff-login-panel { padding:0; border:0; }
+
+.staff-tools-fieldset { border:0; padding:0; margin:0; min-width:0; }
+.staff-transaction { border:1px solid #d8e6d7; border-radius:14px; padding:24px; margin-bottom:24px; background:#fff; }
+.staff-transaction li { display:flex; justify-content:space-between; align-items:center; gap:16px; margin:12px 0; }
+.view-switch { flex-wrap:wrap; }
+@media (max-width:600px) { .staff-transaction li { align-items:flex-start; flex-direction:column; } .app-header { flex-wrap:wrap; padding-bottom:12px; } }

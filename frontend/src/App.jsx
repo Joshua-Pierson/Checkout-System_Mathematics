@@ -1,4 +1,5 @@
 import { useStaffAuth } from './StaffAuth.jsx';
+import StaffWorkspace from './components/StaffWorkspace.jsx';
 import StaffLogin from './components/StaffLogin.jsx';
 import { cartKey } from './utils/apparel.js';
 import { useEffect, useReducer, useState } from 'react';
@@ -25,7 +26,7 @@ function transactionReducer(state, action) {
 }
 
 export default function App() {
-  const { staff, logout } = useStaffAuth();
+  const { staff, isManager, canOverride, logout } = useStaffAuth();
   const [pricingVersion, setPricingVersion] = useState(0);
   const [view, setView] = useState('student');
   const [inventoryVersion, setInventoryVersion] = useState(0);
@@ -51,11 +52,12 @@ export default function App() {
       </a>
       <nav className="view-switch" aria-label="Choose view">
         <button type="button" aria-pressed={view === 'student'} onClick={() => setView('student')}>Student</button>
-        <button type="button" aria-pressed={view !== 'student'} onClick={() => setView('manager')}>Manager</button>
+        <button type="button" aria-pressed={view === 'staff'} onClick={() => setView('staff')}>Staff</button>
+        <button type="button" aria-pressed={view === 'manager'} onClick={() => setView('manager')}>Manager</button>
       </nav>
     </header>
     {staff && <div className="staff-session-bar" role="status">
-      <span>Staff: {staff.name || staff.staff_id}</span>
+      <span>{isManager ? 'Manager' : 'Staff'}: {staff.name || staff.staff_id}</span>
       <button type="button" onClick={() => { logout(); setView('student'); }}>Sign out</button>
     </div>}
     <main>
@@ -63,9 +65,19 @@ export default function App() {
         <StudentCart pricingVersion={pricingVersion} {...inventory} cart={transaction.cart} message={transaction.message}
           dispatch={dispatch} active={view === 'student'} />
       </section>
-      <section hidden={view !== 'manager' && view !== 'manager-page'} aria-labelledby="manager-heading">
-        {view !== 'student' && (staff ? <ManagerCatalog onDiscountsSaved={() => setPricingVersion((version) => version + 1)} {...inventory} onSaved={() => { dispatch({ type: 'cancel' }); setInventoryVersion((version) => version + 1); }} onStudent={() => setView('student')} onPage={(isPage) => setView(isPage ? 'manager-page' : 'manager')} /> : <StaffLogin />)}
-      </section>
+      {view === 'staff' && <section aria-label="Staff access">
+        {canOverride ? <StaffWorkspace {...inventory} cart={transaction.cart} dispatch={dispatch}
+          onSaved={() => { dispatch({ type: 'cancel' }); setInventoryVersion((version) => version + 1); }}
+          onStudent={() => setView('student')} /> : <StaffLogin key="staff-login" portal="staff" />}
+      </section>}
+      {view === 'manager' && <section aria-label="Manager access">
+        {isManager ? <ManagerCatalog onDiscountsSaved={() => setPricingVersion((version) => version + 1)} {...inventory}
+          onSaved={() => { dispatch({ type: 'cancel' }); setInventoryVersion((version) => version + 1); }}
+          onStudent={() => setView('student')} /> : <>
+          {staff && <p role="alert">Your staff account cannot access Manager tools. Use the Staff tab, or sign in here with a manager account.</p>}
+          <StaffLogin key="manager-login" portal="manager" />
+        </>}
+      </section>}
     </main>
     <footer className="app-footer">Campus Checkout <span>Find your essentials. Make them yours.</span></footer>
   </div>;
