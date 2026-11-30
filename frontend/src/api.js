@@ -66,7 +66,7 @@ export const fetchDiscountEligibilities = (signal) => request('/api/discounts/ca
 export const updateDiscountEligibility = (category, data) => request(`/api/discounts/categories/${encodeURIComponent(category)}`, { method: 'PUT', body: data });
 
 export const fetchDiscountRules = (signal) => request('/api/discounts/rules', { signal }).then(r => r.data);
-export const updateDiscountRule = (profile, data) => request(`/api/discounts/rules/${profile}`, { method: 'PUT', body: data });
+export const updateDiscountRule = (profile, data) => request(`/api/discounts/rules/${encodeURIComponent(profile)}`, { method: 'PUT', body: data });
 
 export const fetchBundles = (signal) => request('/api/discounts/bundles', { signal }).then(r => r.data);
 export const updateBundle = (itemId, data) => request(`/api/discounts/bundles/${itemId}`, { method: 'PUT', body: data });

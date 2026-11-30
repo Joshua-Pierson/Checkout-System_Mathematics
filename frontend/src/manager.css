@@ -44,3 +44,11 @@ section[aria-labelledby='manager-heading'] .bundle-form fieldset { display: flex
 .eligibility-fieldset input[type="checkbox"] { width: 22px; height: 22px; min-width: 22px; padding: 0; accent-color: #176b47; cursor: pointer; }
 .eligibility-checkbox-cell { text-align: center; }
 .eligibility-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+
+.discount-rules { margin-bottom: 30px; padding-bottom: 28px; border-bottom: 1px solid var(--border); }
+.discount-rules > h2 { margin-bottom: 10px; }
+.discount-rules-form fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.discount-rule { display: grid; align-content: start; gap: 9px; min-width: 0; padding: 16px; border: 1px solid #dce7d5; border-radius: 8px; }
+.discount-rule h3 { margin-bottom: 3px; }
+.discount-rules-form [role='status'] { margin-top: 14px; }
+@media (max-width: 600px) { .discount-rules-form fieldset { grid-template-columns: 1fr; } }

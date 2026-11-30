@@ -26,6 +26,12 @@ test('cart uses cents, respects stock, and does not mutate previous state', () =
   assert.match(addToCart([], catalog, 'missing').error, /No product/);
   assert.match(addToCart([], prepareInventory([{ ...row, stock_quantity: 0 }]), '1001').error, /out of stock/);
 });
+test('unknown item codes return an error without adding anything to the cart', () => {
+  const cart = [{ ...prepareInventory([row])[0], quantity: 1 }];
+  const result = addToCart(cart, prepareInventory([row]), '9999');
+  assert.equal(result.error, 'No product found for code "9999".');
+  assert.strictEqual(result.cart, cart);
+});
 test('cash change handles insufficient and invalid payment', () => {
   assert.equal(calculateChange(598, 1000), 402);
   assert.equal(calculateChange(598, 598), 0);

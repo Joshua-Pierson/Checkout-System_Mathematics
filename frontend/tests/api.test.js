@@ -30,6 +30,12 @@ test('requests match Flask routes, payloads, response envelope, and errors', asy
     });
     globalThis.fetch = async () => ({ ok: false, status: 500, json: async () => ({ status: 'error', message: 'Database unavailable' }) });
     await assert.rejects(api.fetchInventory(), /Database unavailable/);
+    globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => ({ status: 'error', message: 'Item 9999 not found.' }) });
+    await assert.rejects(api.calculateCart([{ code: '9999', quantity: 1 }]), (error) => {
+      assert.equal(error.message, 'Item 9999 not found.');
+      assert.equal(error.status, 404);
+      return true;
+    });
     globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError(); } });
     await assert.rejects(api.fetchInventory(), /invalid response/);
   } finally { globalThis.fetch = original; }
