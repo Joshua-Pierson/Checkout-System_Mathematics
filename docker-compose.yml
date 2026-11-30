@@ -49,7 +49,6 @@ services:
       - ./backend/auth_schema.sql:/docker-entrypoint-initdb.d/05-auth.sql:ro
       - ./backend/audit_schema.sql:/docker-entrypoint-initdb.d/06-audit.sql:ro
       - ./backend/audit_schema_update.sql:/docker-entrypoint-initdb.d/07-audit-update.sql:ro
-      - ./backend/voucher_schema.sql:/docker-entrypoint-initdb.d/08-vouchers.sql:ro
 
 volumes:
   mysql_data:

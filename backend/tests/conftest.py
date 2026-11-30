@@ -44,7 +44,8 @@ def inventory_dao():
     except mysql.Error as err:
         pytest.skip(f"MySQL not available: {err}")
     cur = conn.cursor()
-    for table in ["apparel_variants", "sale_items", "sales", "tax_exempt_categories", "inventory"]:
+    for table in ["voucher_approvals", "voucher_payments", "financial_aid_vouchers",
+                  "apparel_variants", "sale_items", "sales", "tax_exempt_categories", "inventory"]:
         cur.execute(f"DROP TABLE IF EXISTS {table}")
     _run_init_sql(cur)
     cur.executemany(
