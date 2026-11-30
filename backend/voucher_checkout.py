@@ -1,4 +1,12 @@
-"""Voucher charges use one database transaction; receipt replay makes retries safe."""
+"""Voucher charges use one database transaction; receipt replay makes retries safe.
+
+Stories covered:
+  * Pay with a financial aid voucher (balance goes down, never overspent).
+  * Split payment: whatever the voucher does not cover is collected as a
+    second payment (cash or card) on the same sale.
+  * Staff approval: the sale does not finish until a logged-in staff member
+    approves it, and the approval is saved with their ID.
+"""
 import hashlib
 import json
 import uuid
@@ -8,6 +16,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from discount_service import calculate_discounts, apply_multibuy
 from apparel_variants import check_variant
+from card_payment import authorize_card, CardDeclined
 
 
 class VoucherCheckoutError(Exception):
@@ -61,14 +70,39 @@ def parse_request(data):
     employee_id = data.get("employee_id", "")
     if not isinstance(employee_id, str) or len(employee_id) > 50:
         raise VoucherCheckoutError("Invalid employee ID.")
+    staff_id = data.get("staff_id", "")
+    if not isinstance(staff_id, str) or len(staff_id.strip()) > 50:
+        raise VoucherCheckoutError("Invalid staff ID.")
+    second = data.get("second_payment") or {}
+    if not isinstance(second, dict):
+        raise VoucherCheckoutError("Invalid second payment.")
+    method = second.get("method")
+    if method not in (None, "cash", "card"):
+        raise VoucherCheckoutError("The second payment must be cash or card.")
+    cash_tendered = None
+    card_number = None
+    if method == "cash":
+        if "cash_tendered" not in second:
+            raise VoucherCheckoutError("Enter the cash tendered for the rest of the sale.")
+        cash_tendered = money(second["cash_tendered"])
+    if method == "card":
+        card_number = second.get("card_number")
+        if not isinstance(card_number, str) or not card_number.strip():
+            raise VoucherCheckoutError("Enter a card number for the rest of the sale.")
     code_hash = hashlib.sha256(code.strip().encode()).hexdigest()
-    canonical = {"student_id": student_id.strip(), "employee_id": employee_id.strip(), "cart": lines, "code_hash": code_hash}
+    # Only a fingerprint of the card goes into the request hash; the number is never stored.
+    card_hash = hashlib.sha256(card_number.encode()).hexdigest() if card_number else None
+    canonical = {"student_id": student_id.strip(), "employee_id": employee_id.strip(), "cart": lines, "code_hash": code_hash,
+                 "staff_id": staff_id.strip(), "second_method": method,
+                 "cash_tendered": str(cash_tendered) if cash_tendered is not None else None, "card_hash": card_hash}
     request_hash = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
     expected = money(data["expected_total"]) if "expected_total" in data else None
-    return canonical, request_id, request_hash, expected
+    second_payment = {"method": method, "cash_tendered": cash_tendered, "card_number": card_number}
+    return canonical, request_id, request_hash, expected, second_payment
 
 
-def receipt_text(items, subtotal, tax, total, discount_info, remaining, transaction_id, stamp):
+def receipt_text(items, subtotal, tax, total, discount_info, remaining, transaction_id, stamp,
+                 voucher_charged=None, second_payment=None, approved_by=None):
     lines = ["CAMPUS CHECKOUT RECEIPT", f"Transaction ID: {transaction_id}", f"Date (UTC): {stamp}", "-" * 40]
     for item in items:
         lines.append(f"{item['name']} x{item['quantity']}  ${item['line_total']:.2f}")
@@ -77,13 +111,33 @@ def receipt_text(items, subtotal, tax, total, discount_info, remaining, transact
     lines += ["-" * 40, f"Subtotal: ${subtotal:.2f}"]
     if discount_info["amount"]:
         lines.append(f"{discount_info['type']} Discount: -${discount_info['amount']:.2f}")
+    charged = total if voucher_charged is None else voucher_charged
     lines += [f"Tax: ${tax:.2f}", f"Total Due: ${total:.2f}", "Payment Method: FINANCIAL AID VOUCHER",
-              f"Voucher charged: ${total:.2f}", f"Remaining voucher balance: ${remaining:.2f}"]
+              f"Voucher charged: ${charged:.2f}"]
+    if second_payment and second_payment["method"] == "cash":
+        lines += [f"Cash paid: ${second_payment['amount']:.2f}",
+                  f"Cash tendered: ${second_payment['cash_tendered']:.2f}",
+                  f"Change due: ${second_payment['change_due']:.2f}"]
+    elif second_payment and second_payment["method"] == "card":
+        lines.append(f"Card ****{second_payment['card_last4']}: ${second_payment['amount']:.2f}")
+    lines.append(f"Remaining voucher balance: ${remaining:.2f}")
+    if approved_by:
+        lines.append(f"Approved by staff ID: {approved_by}")
     return "\n".join(lines)
 
 
-def checkout_voucher(connection_factory, data):
-    payload, request_id, request_hash, expected = parse_request(data)
+def checkout_voucher(connection_factory, data, verify_staff):
+    """verify_staff(staff_id, pin) -> (approved, profile); main.py passes AuthService's check."""
+    payload, request_id, request_hash, expected, second = parse_request(data)
+    # Staff approval: no logged-in staff member, no sale. Nothing is locked or charged yet.
+    staff_id = payload["staff_id"]
+    pin = data.get("pin")
+    pin = str(pin).strip() if pin is not None else ""
+    if not staff_id or not pin:
+        raise VoucherCheckoutError("A staff member must log in with their ID and PIN to approve this voucher payment.", 403, "STAFF_APPROVAL_REQUIRED")
+    approved, _profile = verify_staff(staff_id, pin)
+    if not approved:
+        raise VoucherCheckoutError("Staff approval failed: invalid Staff ID or PIN.", 401, "STAFF_APPROVAL_REQUIRED")
     conn = connection_factory()
     cursor = None
     try:
@@ -159,10 +213,33 @@ def checkout_voucher(connection_factory, data):
         if expected is not None and total != expected:
             raise VoucherCheckoutError("The cart total changed. Review the refreshed total and try again.", 409, "PRICE_CHANGED")
         balance = money(voucher["balance"])
-        if total > balance:
-            raise VoucherCheckoutError(f"Payment declined: total ${total:.2f} exceeds the remaining voucher balance of ${balance:.2f}.", 402, "INSUFFICIENT_VOUCHER_BALANCE")
-        remaining = balance - total
-        cursor.execute("UPDATE financial_aid_vouchers SET balance = %s WHERE voucher_id = %s AND balance >= %s AND active = TRUE", (str(remaining), voucher["voucher_id"], str(total)))
+        # Split payment: the voucher covers what it can; the rest is a second payment.
+        voucher_charged = min(balance, total)
+        due = total - voucher_charged
+        if voucher_charged <= 0:
+            raise VoucherCheckoutError("This voucher has $0.00 left. Use cash or card checkout instead.", 402, "INSUFFICIENT_VOUCHER_BALANCE")
+        second_payment = None
+        amount_paid, change_due, card_last4 = voucher_charged, Decimal("0.00"), None
+        if due > 0:
+            if second["method"] == "cash":
+                if second["cash_tendered"] < due:
+                    raise VoucherCheckoutError(f"Not enough cash: the voucher covers ${voucher_charged:.2f} and ${due:.2f} is still due.", 402, "INSUFFICIENT_CASH")
+                change_due = second["cash_tendered"] - due
+                amount_paid = voucher_charged + second["cash_tendered"]
+                second_payment = {"method": "cash", "amount": float(due), "cash_tendered": float(second["cash_tendered"]), "change_due": float(change_due)}
+            elif second["method"] == "card":
+                try:
+                    card_last4 = authorize_card(second["card_number"])
+                except CardDeclined as declined:
+                    raise VoucherCheckoutError(str(declined), 402, "CARD_DECLINED")
+                except ValueError as invalid:
+                    raise VoucherCheckoutError(str(invalid), 400, "INVALID_CARD")
+                amount_paid = total
+                second_payment = {"method": "card", "amount": float(due), "card_last4": card_last4}
+            else:
+                raise VoucherCheckoutError(f"The voucher covers ${voucher_charged:.2f}. ${due:.2f} is still due by cash or card.", 402, "INSUFFICIENT_VOUCHER_BALANCE")
+        remaining = balance - voucher_charged
+        cursor.execute("UPDATE financial_aid_vouchers SET balance = %s WHERE voucher_id = %s AND balance >= %s AND active = TRUE", (str(remaining), voucher["voucher_id"], str(voucher_charged)))
         if cursor.rowcount != 1:
             raise VoucherCheckoutError("Voucher balance changed. Try again.", 409)
         for item_id in ids:
@@ -174,7 +251,7 @@ def checkout_voucher(connection_factory, data):
                 cursor.execute("UPDATE apparel_variants SET stock_quantity = stock_quantity - %s WHERE variant_id = %s AND stock_quantity >= %s", (item["quantity"], item["variant_id"], item["quantity"]))
                 if cursor.rowcount != 1:
                     raise VoucherCheckoutError("Apparel stock changed. Try again.", 409)
-        cursor.execute("INSERT INTO sales (payment_method, subtotal, tax, total, amount_paid, change_due, card_last4) VALUES (%s,%s,%s,%s,%s,%s,%s)", ("voucher", str(subtotal), str(tax), str(total), str(total), "0.00", None))
+        cursor.execute("INSERT INTO sales (payment_method, subtotal, tax, total, amount_paid, change_due, card_last4) VALUES (%s,%s,%s,%s,%s,%s,%s)", ("voucher", str(subtotal), str(tax), str(total), str(amount_paid), str(change_due), card_last4))
         sale_id = cursor.lastrowid
         for item in items:
             cursor.execute("INSERT INTO sale_items (sale_id, item_id, name, unit_price, quantity, tax_rate, line_total) VALUES (%s,%s,%s,%s,%s,%s,%s)", (sale_id, item["item_id"], item["name"], item["price"], item["quantity"], item["tax_rate"], item["line_total"]))
@@ -182,10 +259,14 @@ def checkout_voucher(connection_factory, data):
         stamp = datetime.now(timezone.utc).isoformat()
         result = {"status": "success", "payment_method": "voucher", "transaction_id": transaction_id,
                   "subtotal": float(subtotal), "tax": float(tax), "discount": float(discount), "discount_type": discount_info["type"],
-                  "total_due": float(total), "voucher_charged": float(total), "voucher_remaining": float(remaining),
+                  "total_due": float(total), "voucher_charged": float(voucher_charged), "voucher_remaining": float(remaining),
+                  "second_payment": second_payment, "approved_by": staff_id,
                   "receipt": {"transaction_id": transaction_id, "timestamp": stamp,
-                              "receipt_text": receipt_text(items, subtotal, tax, total, discount_info, remaining, transaction_id, stamp)}}
-        cursor.execute("INSERT INTO voucher_payments (request_id, request_hash, transaction_id, voucher_id, sale_id, amount, remaining_balance, response_json) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", (request_id, request_hash, transaction_id, voucher["voucher_id"], sale_id, str(total), str(remaining), json.dumps(result)))
+                              "receipt_text": receipt_text(items, subtotal, tax, total, discount_info, remaining, transaction_id, stamp,
+                                                           voucher_charged, second_payment, staff_id)}}
+        # Staff approval is saved with the approving staff member's ID.
+        cursor.execute("INSERT INTO voucher_approvals (transaction_id, voucher_id, staff_id, voucher_amount) VALUES (%s,%s,%s,%s)", (transaction_id, voucher["voucher_id"], staff_id, str(voucher_charged)))
+        cursor.execute("INSERT INTO voucher_payments (request_id, request_hash, transaction_id, voucher_id, sale_id, amount, remaining_balance, response_json) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)", (request_id, request_hash, transaction_id, voucher["voucher_id"], sale_id, str(voucher_charged), str(remaining), json.dumps(result)))
         conn.commit()
         return result
     except Exception:

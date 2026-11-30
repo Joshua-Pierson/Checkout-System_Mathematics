@@ -85,3 +85,16 @@ CREATE TABLE IF NOT EXISTS voucher_payments (
     FOREIGN KEY (voucher_id) REFERENCES financial_aid_vouchers(voucher_id),
     FOREIGN KEY (sale_id) REFERENCES sales(sale_id)
 );
+
+-- Staff approval of voucher payments (story: "As a staff member, I can approve
+-- a voucher payment"). One row per finished voucher sale, saved with the ID of
+-- the logged-in staff member who approved it.
+CREATE TABLE IF NOT EXISTS voucher_approvals (
+    approval_id    INT AUTO_INCREMENT PRIMARY KEY,
+    transaction_id CHAR(36)      NOT NULL UNIQUE,
+    voucher_id     BIGINT        NOT NULL,
+    staff_id       VARCHAR(50)   NOT NULL,
+    voucher_amount DECIMAL(10,2) NOT NULL,
+    approved_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (voucher_id) REFERENCES financial_aid_vouchers(voucher_id)
+);
