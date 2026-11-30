@@ -159,3 +159,6 @@ tbody tr:hover { background: #fbfdf9; }
 .staff-transaction li { display:flex; justify-content:space-between; align-items:center; gap:16px; margin:12px 0; }
 .view-switch { flex-wrap:wrap; }
 @media (max-width:600px) { .staff-transaction li { align-items:flex-start; flex-direction:column; } .app-header { flex-wrap:wrap; padding-bottom:12px; } }
+
+.payment-method-options label { display: inline-flex; align-items: center; gap: 6px; }
+.payment-method-options input[type="radio"] { width: 18px; height: 18px; padding: 0; margin: 0; flex: 0 0 18px; accent-color: var(--green); }

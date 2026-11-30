@@ -18,6 +18,7 @@ async function request(path, { signal, method = 'GET', body } = {}) {
   if (!response.ok || result.status !== 'success') {
     const error = new Error(result.message || `Request failed (${response.status}).`);
     error.status = response.status;
+    error.code = result.code;
     throw error;
   }
   return result;
@@ -101,4 +102,11 @@ export const staffLogin = (staffId, pin) => request('/api/auth/login', {
 });
 export const authorizeItemRemoval = (itemId, staffId, pin) => request('/api/cart/override/item', {
   method: 'DELETE', body: { item_id: Number(itemId), staff_id: staffId.trim(), pin },
+});
+
+export const checkoutVoucher = (cart, voucherCode, studentId, employeeId, requestId, expectedTotal) => request('/api/checkout/voucher', {
+  method: 'POST', body: {
+    cart: cartItems(cart), voucher_code: voucherCode.trim(), student_id: studentId.trim(),
+    employee_id: employeeId?.trim() || '', request_id: requestId, expected_total: expectedTotal,
+  },
 });

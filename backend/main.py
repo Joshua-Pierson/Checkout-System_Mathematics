@@ -1,4 +1,5 @@
 import os
+from voucher_checkout import checkout_voucher, VoucherCheckoutError
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 import mysql.connector
@@ -777,6 +778,18 @@ def create_course_supply_bundle():
             "status": "error",
             "message": "Could not save the bundle. Check backend logs."
         }), 500
+
+
+@app.route("/api/checkout/voucher", methods=["POST"])
+def process_voucher_checkout():
+    try:
+        result = checkout_voucher(get_db_connection, request.get_json(silent=True))
+        return jsonify(result), 200
+    except VoucherCheckoutError as error:
+        return jsonify({"status": "error", "message": str(error), "code": error.code}), error.status
+    except Exception:
+        app.logger.exception("Voucher checkout failed")
+        return jsonify({"status": "error", "message": "Voucher payment could not be confirmed. Retry the same payment request; do not switch payment methods yet.", "code": "VOUCHER_PAYMENT_UNCONFIRMED"}), 500
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)

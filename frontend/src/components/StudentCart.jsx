@@ -21,6 +21,7 @@ export default function StudentCart({ catalog, status, error, cart, message, dis
   function closeRemoval() { setRemovalItem(null); setBusy(false); }
   const [studentId, setStudentId] = useState('');
   const [employeeId, setEmployeeId] = useState('');
+  const [quoteVersion, setQuoteVersion] = useState(0);
   const [totals, setTotals] = useState({ cart: null, status: 'idle' });
 
   useEffect(() => {
@@ -32,16 +33,16 @@ export default function StudentCart({ catalog, status, error, cart, message, dis
     calculateCart(cart, studentId.trim(), controller.signal, employeeId.trim()).then((result) => {
       if (!controller.signal.aborted) {
         confirmMultiBuy(cart, result);
-        setTotals({ ...result, cart, studentId: studentId.trim(), employeeId: employeeId.trim(), pricingVersion, status: 'ready' });
+        setTotals({ ...result, cart, studentId: studentId.trim(), employeeId: employeeId.trim(), pricingVersion, quoteVersion, status: 'ready' });
       }
     }).catch((error) => {
       if (!controller.signal.aborted) setTotals({ cart, status: 'error', error: error.message });
     });
     
     return () => controller.abort();
-  }, [cart, studentId, employeeId, pricingVersion]);
+  }, [cart, studentId, employeeId, pricingVersion, quoteVersion]);
 
-  const totalsReady = totals.cart === cart && totals.status === 'ready' && (!cart.length || (totals.studentId === studentId.trim() && totals.employeeId === employeeId.trim() && totals.pricingVersion === pricingVersion));
+  const totalsReady = totals.cart === cart && totals.status === 'ready' && (!cart.length || (totals.studentId === studentId.trim() && totals.employeeId === employeeId.trim() && totals.pricingVersion === pricingVersion && totals.quoteVersion === quoteVersion));
 
   const [code, setCode] = useState('');
   const [category, setCategory] = useState('');
@@ -203,7 +204,7 @@ export default function StudentCart({ catalog, status, error, cart, message, dis
           <p className="grand-total"><span>Total</span><strong>${Number(totals.total).toFixed(2)}</strong></p>
         </> : <p className="helper-text">{totals.cart === cart && totals.status === 'error' ? totals.error : 'Calculating total...'}</p>}</div>
         
-        <CheckoutReceipt key={JSON.stringify([cart, studentId.trim(), employeeId.trim(), pricingVersion])} studentId={studentId.trim()} employeeId={employeeId.trim()} cart={cart} totalsReady={totalsReady} busy={busy} setBusy={setBusy} />
+        <CheckoutReceipt key={JSON.stringify([cart, studentId.trim(), employeeId.trim(), pricingVersion])} expectedTotal={totals.total} onRefreshTotals={() => setQuoteVersion((value) => value + 1)} onNewTransaction={cancel} studentId={studentId.trim()} employeeId={employeeId.trim()} cart={cart} totalsReady={totalsReady} busy={busy} setBusy={setBusy} />
         <button id="cancel-transaction" className="cancel-transaction" type="button" disabled={!cart.length && !studentId && !employeeId} onClick={cancel}>Cancel transaction</button>
       </aside>
     </fieldset>
