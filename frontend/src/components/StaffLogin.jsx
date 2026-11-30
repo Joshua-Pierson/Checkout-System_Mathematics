@@ -24,7 +24,6 @@ export default function StaffLogin({ onBusyChange, portal = 'staff' } = {}) {
   }
   return <section className="staff-login-panel" aria-label={`${title} login`}>
     <h2>{title} login</h2>
-    <p>{portal === 'manager' ? 'Sign in with a manager account to manage the catalog, course bundles, and discounts.' : 'Sign in with a staff account to change prices with a reason and remove items with an audit record. Manager accounts can also use staff tools.'} You’ll be signed out when this page is refreshed.</p>
     <form onSubmit={submit} autoComplete="off">
       <fieldset disabled={busy}>
         <label>{title} ID<input name="staff_id" type="text" autoComplete="off" required /></label>
