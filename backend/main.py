@@ -11,6 +11,7 @@ from course_dao import CourseDAO
 from auth_service import AuthService
 from audit_dao import AuditDAO
 from apparel_variants import list_variants, check_variant, decrement_variant
+from voucher_service import get_voucher, split_amount, redeem, record_approval, VoucherError
 
 app = Flask(__name__)
 CORS(app, resources={r"/api/*": {"origins": "*"}})
@@ -417,6 +418,202 @@ def process_card_checkout():
 # ---------------------------------------------------------
 # CATALOG & MANAGER ENDPOINTS
 # ---------------------------------------------------------
+
+@app.route("/api/checkout/voucher", methods=["POST"])
+def process_voucher_checkout():
+    """Pay with a financial aid voucher (Sprint 4).
+
+    Payload:
+      cart            [{item_id, quantity, variant_id?}]
+      voucher_id      the student's voucher
+      staff_id, pin   the staff member approving the voucher payment
+      second_payment  needed only when the voucher does not cover the sale:
+                      {"method": "cash", "cash_tendered": 20.00}
+                      or {"method": "card", "card_number": "4111111111111111"}
+      student_id / employee_id  optional, for discounts (same as cash/card)
+
+    Order: staff approval first, then price the cart, then split it between
+    the voucher and the second payment. Nothing is charged unless every
+    check passes.
+    """
+    data = request.get_json()
+    if not data or "cart" not in data or "voucher_id" not in data:
+        return jsonify({"status": "error", "message": "Malformed payload."}), 400
+
+    # Story 3: the sale does not finish until a logged-in staff member approves it.
+    staff_id = str(data.get("staff_id", "")).strip()
+    pin = str(data.get("pin", "")).strip()
+    if not staff_id or not pin:
+        return jsonify({
+            "status": "pending_staff_approval",
+            "message": "A staff member must log in with their ID and PIN to approve a voucher payment.",
+        }), 403
+    is_authenticated, staff_profile = auth_manager.verify_staff_credentials(staff_id, pin)
+    if not is_authenticated:
+        return jsonify({
+            "status": "pending_staff_approval",
+            "message": "Staff approval failed: invalid Staff ID or PIN.",
+        }), 401
+
+    cart = data["cart"]
+    voucher_id = str(data["voucher_id"]).strip()
+    student_id = data.get("student_id", "")
+    employee_id = data.get("employee_id", "")
+    second_payment = data.get("second_payment") or {}
+
+    subtotal = 0.0
+    total_tax = 0.0
+    receipt_items = []
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        voucher = get_voucher(cursor, voucher_id)
+        if not voucher:
+            return jsonify({"status": "error", "message": f"Voucher {voucher_id} not found."}), 404
+
+        # Price the cart exactly as cash and card checkout do.
+        multibuy_rules = discount_dao_manager.get_multibuy_rules()
+        for req_item in cart:
+            item_id = req_item.get("item_id")
+            quantity = req_item.get("quantity", 1)
+
+            cursor.execute("SELECT name, unit_price, tax_rate, stock_quantity, category FROM inventory WHERE item_id = %s", (item_id,))
+            db_item = cursor.fetchone()
+            if not db_item:
+                return jsonify({"status": "error", "message": f"Item {item_id} not found."}), 404
+            if int(db_item["stock_quantity"]) < quantity:
+                return jsonify({"status": "error", "message": f"Insufficient stock for item {item_id}."}), 409
+
+            variant, variant_error, variant_status = check_variant(cursor, item_id, req_item.get("variant_id"), quantity)
+            if variant_error:
+                return jsonify({"status": "error", "message": variant_error}), variant_status
+            line_name = db_item["name"]
+            if variant:
+                line_name = f'{db_item["name"]} ({variant["color"]}, {variant["size"]})'
+            price = float(db_item["unit_price"])
+            rule = multibuy_rules.get(item_id)
+            line_tot, bundle_applied = apply_multibuy(price, quantity, rule)
+
+            receipt_items.append({
+                "item_id": item_id,
+                "variant_id": variant["variant_id"] if variant else None,
+                "name": line_name,
+                "category": db_item["category"],
+                "quantity": quantity,
+                "price": price,
+                "line_total": line_tot,
+                "bundle_applied": bundle_applied,
+                "bundle_trigger": rule["trigger"] if bundle_applied else None,
+                "bundle_price": rule["price"] if bundle_applied else None,
+                "tax_rate": float(db_item["tax_rate"])
+            })
+
+        eligibility_map = discount_dao_manager.get_eligibility_map()
+        discount_rules = discount_dao_manager.get_discount_rules()
+        discount_info = calculate_discounts(receipt_items, student_id, employee_id, eligibility_map, discount_rules)
+        discount_total = discount_info["amount"]
+
+        for item in receipt_items:
+            subtotal += item["line_total"]
+            discounted_line = item["line_total"] - item["discount"]
+            total_tax += discounted_line * item["tax_rate"]
+
+        total_due = round(subtotal - discount_total + total_tax, 2)
+
+        # Story 2: the voucher covers what it can; the rest is a second payment.
+        voucher_used, remaining_due = split_amount(voucher["balance"], total_due)
+
+        payment_details = {"voucher_id": voucher_id, "voucher_used": voucher_used}
+        payment_method = "voucher"
+        if remaining_due > 0:
+            method = str(second_payment.get("method", "")).lower()
+            if method == "cash":
+                try:
+                    cash_tendered = float(second_payment.get("cash_tendered", 0))
+                except (TypeError, ValueError):
+                    return jsonify({"status": "error", "message": "cash_tendered must be a number."}), 400
+                if cash_tendered < remaining_due:
+                    return jsonify({
+                        "status": "error",
+                        "message": "Insufficient cash for the amount the voucher does not cover.",
+                        "amount_due": remaining_due,
+                        "deficit": round(remaining_due - cash_tendered, 2),
+                    }), 400
+                payment_details.update({
+                    "second_method": "cash",
+                    "second_amount": remaining_due,
+                    "cash_tendered": cash_tendered,
+                    "change_due": round(cash_tendered - remaining_due, 2),
+                })
+                payment_method = "voucher+cash"
+            elif method == "card":
+                try:
+                    card_last4 = authorize_card(str(second_payment.get("card_number", "")))
+                except ValueError as ve:
+                    return jsonify({"status": "error", "message": str(ve)}), 400
+                except CardDeclined as cd:
+                    return jsonify({"status": "error", "message": str(cd)}), 402
+                payment_details.update({
+                    "second_method": "card",
+                    "second_amount": remaining_due,
+                    "card_last4": card_last4,
+                })
+                payment_method = "voucher+card"
+            else:
+                return jsonify({
+                    "status": "error",
+                    "message": (f"The voucher covers ${voucher_used:.2f}. "
+                                f"${remaining_due:.2f} is still due by cash or card."),
+                    "voucher_used": voucher_used,
+                    "amount_due": remaining_due,
+                }), 400
+
+        # Story 1: take from the voucher; the update refuses to overspend it.
+        try:
+            redeem(conn, voucher_id, voucher_used)
+        except VoucherError as ve:
+            return jsonify({"status": "error", "message": str(ve)}), 409
+
+        for item in receipt_items:
+            dao.decrement_stock(item["item_id"], item["quantity"])
+            if item.get("variant_id"):
+                decrement_variant(conn, item["variant_id"], item["quantity"])
+
+        receipt_data = generate_receipt(
+            cart_items=receipt_items,
+            subtotal=subtotal,
+            total_tax=total_tax,
+            total_due=total_due,
+            payment_method=payment_method,
+            payment_details=payment_details,
+            discount_info=discount_info
+        )
+
+        # Story 3: save the approval with the staff member's ID.
+        if voucher_used > 0:
+            record_approval(conn, receipt_data["transaction_id"], voucher_id, staff_profile["staff_id"], voucher_used)
+
+        return jsonify({
+            "status": "success",
+            "subtotal": round(subtotal, 2),
+            "discount": round(discount_total, 2),
+            "discount_type": discount_info["type"],
+            "total_due": total_due,
+            "voucher_used": voucher_used,
+            "voucher_balance_left": round(voucher["balance"] - voucher_used, 2),
+            "second_payment": {k: v for k, v in payment_details.items() if k not in ("voucher_id", "voucher_used")} or None,
+            "approved_by": staff_profile["staff_id"],
+            "receipt": receipt_data
+        }), 200
+
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        if "cursor" in locals(): cursor.close()
+        if "conn" in locals() and conn.is_connected(): conn.close()
+
 
 @app.route("/api/items", methods=["POST"])
 def create_item():
