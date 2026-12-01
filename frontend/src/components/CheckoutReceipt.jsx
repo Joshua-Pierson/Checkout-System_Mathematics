@@ -7,7 +7,7 @@ import { discountLabel } from '../utils/discounts.js';
 import { checkout, checkoutCard } from '../api.js';
 import { money, linePricing } from '../utils/cart.js';
 
-export default function CheckoutReceipt({ cart, totalsReady, busy, setBusy, studentId, employeeId = '', expectedTotal, onRefreshTotals, onNewTransaction }) {
+export default function CheckoutReceipt({ cart, totalsReady, busy, setBusy, studentId, employeeId = '', expectedTotal, onRefreshTotals, onNewTransaction, onPaymentComplete }) {
   const { staff, approveVoucher, completeVoucherPayment } = useStaffAuth();
   const [loginBusy, setLoginBusy] = useState(false);
   const [secondMethod, setSecondMethod] = useState('');
@@ -101,6 +101,7 @@ export default function CheckoutReceipt({ cart, totalsReady, busy, setBusy, stud
       setCard('');
       setVoucherCode('');
       resetApproval();
+      onPaymentComplete?.();
     } catch (error) {
       if (voucherSelected && !requestSubmitted) setPendingVoucher(hasPendingVoucherAttempt());
       if (voucherSelected && requestSubmitted && error.code && error.status >= 400 && error.status < 500
@@ -208,7 +209,7 @@ export default function CheckoutReceipt({ cart, totalsReady, busy, setBusy, stud
       {result.items.some((item) => item.size) && <section aria-label="Apparel selections">
         <h4>Apparel selections</h4>
         <ul>{result.items.filter((item) => item.size).map((item) => <li key={cartKey(item)}>{item.name}: {item.size}, {item.color} × {item.quantity}</li>)}</ul>
-        <p>Selections are shown here only. The backend receipt and inventory track the product’s combined quantity.</p>
+        <p>Each size and color is tracked separately in inventory and included on the receipt.</p>
       </section>}
       {result.receipt ? (
         <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace', fontSize: '11px', background: '#f4f8f0', padding: '15px', borderRadius: '6px' }}>

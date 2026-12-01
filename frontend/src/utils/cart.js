@@ -1,4 +1,4 @@
-import { isApparel, APPAREL_SIZES, APPAREL_COLORS, cartKey, productQuantity } from './apparel.js';
+import { isApparel, selectedVariant, prepareVariants, variantQuantity, cartKey, productQuantity } from './apparel.js';
 export const money = (cents) => `$${(cents / 100).toFixed(2)}`;
 
 export function prepareProduct(product) {
@@ -16,7 +16,7 @@ export function prepareProduct(product) {
   if (!Number.isFinite(price) || price < 0 || !Number.isSafeInteger(priceCents) ||
       !Number.isSafeInteger(stock) || stock < 0) throw new Error(`Product ${code} has an invalid price or stock.`);
   const multiBuy = prepareMultiBuy(product.multi_buy_quantity, product.multi_buy_price, priceCents);
-  return { code, name: name.trim(), priceCents, stock, multiBuy,
+  return { code, name: name.trim(), priceCents, stock, multiBuy, variants: prepareVariants(product.variants, code),
     category: String(product.category ?? '').trim() || 'Uncategorized' };
 }
 
@@ -32,10 +32,10 @@ export function prepareInventory(products) {
 export function addToCart(cart, catalog, code, selection = {}) {
   const product = catalog.find((item) => item.code === code);
   if (!product) return { cart, error: `No product found for code "${code}".` };
-  const chosen = isApparel(product) ? { size: selection.size, color: selection.color } : {};
-  if (isApparel(product) && (!APPAREL_SIZES.includes(chosen.size) || !APPAREL_COLORS.includes(chosen.color))) {
-    return { cart, error: `Choose a size and color for ${product.name} in the catalog before adding it.` };
-  }
+  const variant = isApparel(product) ? selectedVariant(product, selection) : null;
+  if (isApparel(product) && !variant) return { cart, error: `Choose a size and color available for ${product.name}.` };
+  if (variant && variantQuantity(cart, variant.variant_id) >= variant.stock) return { cart, error: `Only ${variant.stock} left in ${variant.color}, size ${variant.size}.` };
+  const chosen = variant ? { variant_id: variant.variant_id, size: variant.size, color: variant.color, variantStock: variant.stock } : {};
   const quantity = productQuantity(cart, code);
   if (quantity >= product.stock) return { cart, error: product.stock === 0
     ? `${product.name} is out of stock.` : `Only ${product.stock} of ${product.name} are available across all selections.` };
@@ -49,8 +49,8 @@ export function addToCart(cart, catalog, code, selection = {}) {
 function productLines(cart) {
   const grouped = new Map();
   for (const item of cart) {
-    if (grouped.has(item.code)) grouped.get(item.code).quantity += item.quantity;
-    else grouped.set(item.code, { ...item });
+    if (grouped.has(cartKey(item))) grouped.get(cartKey(item)).quantity += item.quantity;
+    else grouped.set(cartKey(item), { ...item });
   }
   return [...grouped.values()];
 }
@@ -64,7 +64,7 @@ export function calculateChange(totalCents, paidCents) {
   return paidCents - totalCents;
 }
 
-// Deals apply to identical item IDs; incomplete bundles use the regular price.
+// Deals apply to identical product/variant selections; incomplete bundles use the regular price.
 export function prepareMultiBuy(quantity, price, unitPriceCents) {
   const blank = (value) => value == null || value === '';
   if (blank(quantity) && blank(price)) return null;

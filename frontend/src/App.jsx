@@ -63,7 +63,7 @@ export default function App() {
     <main>
       <section hidden={view !== 'student'} aria-labelledby="cart-heading">
         <StudentCart pricingVersion={pricingVersion} {...inventory} cart={transaction.cart} message={transaction.message}
-          dispatch={dispatch} active={view === 'student'} />
+          onPaymentComplete={() => setInventoryVersion((version) => version + 1)} dispatch={dispatch} active={view === 'student'} />
       </section>
       {view === 'staff' && <section aria-label="Staff access">
         {canOverride ? <StaffWorkspace {...inventory} cart={transaction.cart} dispatch={dispatch}

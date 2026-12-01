@@ -32,7 +32,9 @@ export default function CatalogList({ catalog = [], status, error, eligibility }
           <td className="product-name">{product.name}</td>
           <td className="price-cell">{money(product.priceCents)}{product.multiBuy && <small className="deal-label">{product.multiBuy.quantity} for {money(product.multiBuy.priceCents)}</small>}</td>
           <td><span className="category-pill">{product.category}</span></td>
-          <td>{product.stock === 0 ? 'Out of stock' : product.stock}</td>
+          <td>{product.stock === 0 ? 'Out of stock' : product.stock}
+            {product.category.toLowerCase() === 'apparel' && <details><summary>Stock by size and color</summary>{product.variants?.length ? <ul>{product.variants.map((v) => <li key={v.variant_id}>{v.size} / {v.color}: {v.stock}</li>)}</ul> : <p>No variants configured.</p>}</details>}
+          </td>
           {eligibility && ['student_eligible', 'employee_eligible'].map((field) => {
             const settings = eligibility.rows.find((row) => row.category === product.category);
             const label = field === 'student_eligible' ? 'Student discount' : 'Employee discount';

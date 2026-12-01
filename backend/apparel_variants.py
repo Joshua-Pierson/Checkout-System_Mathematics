@@ -8,9 +8,8 @@ A cart line may include "variant_id". When it does, checkout checks and
 lowers that variant's stock as well as the item's total stock.
 """
 
-# Set to True once the frontend size/color picker (Andre's task) ships:
-# then apparel that has variants cannot be sold without choosing one.
-REQUIRE_VARIANT_FOR_APPAREL = False
+# The frontend now sends actual variant IDs; enforce selection on the server.
+REQUIRE_VARIANT_FOR_APPAREL = True
 
 
 def _variant_json(row):
@@ -44,6 +43,10 @@ def check_variant(cursor, item_id, variant_id, quantity):
             cursor.execute("SELECT COUNT(*) AS n FROM apparel_variants WHERE item_id = %s", (item_id,))
             if cursor.fetchone()["n"] > 0:
                 return None, f"Choose a size and color for item {item_id}.", 400
+            cursor.execute("SELECT category FROM inventory WHERE item_id = %s", (item_id,))
+            item = cursor.fetchone()
+            if item and item["category"].strip().lower() == "apparel":
+                return None, f"No size/color inventory configured for item {item_id}. Ask staff to configure it.", 409
         return None, None, 200
 
     cursor.execute(
@@ -73,3 +76,39 @@ def decrement_variant(conn, variant_id, quantity):
             raise ValueError(f"Insufficient stock for variant {variant_id}.")
     finally:
         cur.close()
+
+
+def normalize_cart(lines):
+    """Merge duplicate selections before validating stock or applying pricing."""
+    if not isinstance(lines, list) or not lines or len(lines) > 200:
+        raise ValueError("Cart must contain 1–200 lines.")
+    groups = {}
+    for line in lines:
+        if not isinstance(line, dict):
+            raise ValueError("Invalid cart line.")
+        item_id, quantity = line.get("item_id"), line.get("quantity", 1)
+        variant_id = line.get("variant_id")
+        if type(item_id) is not int or item_id <= 0 or type(quantity) is not int or not 1 <= quantity <= 100000:
+            raise ValueError("Item IDs and quantities must be positive whole numbers.")
+        if variant_id is not None and (type(variant_id) is not int or variant_id <= 0):
+            raise ValueError("Invalid variant ID.")
+        key = (item_id, variant_id)
+        groups[key] = groups.get(key, 0) + quantity
+    return [{"item_id": item_id, "variant_id": variant_id, "quantity": quantity}
+            for (item_id, variant_id), quantity in sorted(groups.items(), key=lambda pair: (pair[0][0], pair[0][1] or 0))]
+
+
+def consume_stock(cursor, items):
+    """Use the checkout transaction for BOTH stock counters; never commit here."""
+    quantities = {}
+    for item in items:
+        quantities[item["item_id"]] = quantities.get(item["item_id"], 0) + item["quantity"]
+    for item_id, quantity in sorted(quantities.items()):
+        cursor.execute("UPDATE inventory SET stock_quantity = stock_quantity - %s WHERE item_id = %s AND stock_quantity >= %s", (quantity, item_id, quantity))
+        if cursor.rowcount != 1:
+            raise ValueError(f"Insufficient stock for item {item_id}.")
+    for item in items:
+        if item.get("variant_id") is not None:
+            cursor.execute("UPDATE apparel_variants SET stock_quantity = stock_quantity - %s WHERE variant_id = %s AND stock_quantity >= %s", (item["quantity"], item["variant_id"], item["quantity"]))
+            if cursor.rowcount != 1:
+                raise ValueError(f"Insufficient stock for variant {item['variant_id']}.")

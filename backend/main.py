@@ -11,7 +11,7 @@ from discount_dao import DiscountDAO
 from course_dao import CourseDAO
 from auth_service import AuthService
 from audit_dao import AuditDAO
-from apparel_variants import list_variants, check_variant, decrement_variant
+from apparel_variants import list_variants, check_variant, normalize_cart, consume_stock
 
 app = Flask(__name__)
 CORS(app, resources={r"/api/*": {"origins": "*"}})
@@ -36,7 +36,12 @@ def get_inventory():
         cursor = conn.cursor(dictionary=True)
         cursor.execute("SELECT item_id, name, unit_price, category, stock_quantity, tax_rate FROM inventory")
         items = cursor.fetchall()
+        cursor.execute("SELECT variant_id, item_id, size, color, stock_quantity FROM apparel_variants ORDER BY item_id, color, size")
+        variants = {}
+        for row in cursor.fetchall():
+            variants.setdefault(row["item_id"], []).append(row)
         for item in items:
+            item["variants"] = variants.get(item["item_id"], [])
             item["unit_price"] = float(item["unit_price"])
             item["tax_rate"] = float(item["tax_rate"])
         return jsonify({"status": "success", "data": items})
@@ -96,7 +101,7 @@ def calculate_cart():
         cursor = conn.cursor(dictionary=True)
         multibuy_rules = discount_dao_manager.get_multibuy_rules()
         
-        for req_item in data["items"]:
+        for req_item in normalize_cart(data["items"]):
             item_id = req_item.get("item_id")
             quantity = req_item.get("quantity", 1)
             
@@ -105,12 +110,18 @@ def calculate_cart():
             if not db_item:
                 return jsonify({"status": "error", "message": f"Item {item_id} not found."}), 404
 
+            variant, error, status = check_variant(cursor, item_id, req_item.get("variant_id"), quantity)
+            if error:
+                return jsonify({"status": "error", "message": error}), status
             price = float(db_item["unit_price"])
             rule = multibuy_rules.get(item_id)
             line_tot, bundle_applied = apply_multibuy(price, quantity, rule)
 
             receipt_items.append({
                 "item_id": item_id,
+                "variant_id": variant["variant_id"] if variant else None,
+                "size": variant["size"] if variant else None,
+                "color": variant["color"] if variant else None,
                 "name": db_item["name"],
                 "category": db_item["category"],
                 "price": price,
@@ -142,8 +153,11 @@ def calculate_cart():
             "discount_type": discount_info["type"],
             "tax": round(total_tax, 2),
             "total": round(total_due, 2),
+            "multi_buy_discount": round(sum(item["price"] * item["quantity"] - item["line_total"] for item in receipt_items), 2),
             "items": receipt_items
         })
+    except ValueError as e:
+        return jsonify({"status": "error", "message": str(e)}), 400
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
     finally:
@@ -204,7 +218,10 @@ def process_cash_checkout():
     if not data or "cart" not in data or "cash_tendered" not in data:
         return jsonify({"status": "error", "message": "Malformed payload."}), 400
 
-    cart = data["cart"]
+    try:
+        cart = normalize_cart(data["cart"])
+    except ValueError as error:
+        return jsonify({"status": "error", "message": str(error)}), 400
     student_id = data.get("student_id", "")
     employee_id = data.get("employee_id", "")
     try:
@@ -218,6 +235,7 @@ def process_cash_checkout():
 
     try:
         conn = get_db_connection()
+        conn.start_transaction()
         cursor = conn.cursor(dictionary=True)
         multibuy_rules = discount_dao_manager.get_multibuy_rules()
 
@@ -225,7 +243,7 @@ def process_cash_checkout():
             item_id = req_item.get("item_id")
             quantity = req_item.get("quantity", 1)
 
-            cursor.execute("SELECT name, unit_price, tax_rate, stock_quantity, category FROM inventory WHERE item_id = %s", (item_id,))
+            cursor.execute("SELECT name, unit_price, tax_rate, stock_quantity, category FROM inventory WHERE item_id = %s FOR UPDATE", (item_id,))
             db_item = cursor.fetchone()
 
             if not db_item:
@@ -246,6 +264,8 @@ def process_cash_checkout():
             receipt_items.append({
                 "item_id": item_id,
                 "variant_id": variant["variant_id"] if variant else None,
+                "size": variant["size"] if variant else None,
+                "color": variant["color"] if variant else None,
                 "name": line_name,
                 "category": db_item["category"],
                 "quantity": quantity,
@@ -274,10 +294,11 @@ def process_cash_checkout():
             deficit = round(total_due - cash_tendered, 2)
             return jsonify({"status": "error", "message": "Insufficient payment", "amount_due": total_due, "deficit": deficit}), 400
 
-        for item in receipt_items:
-            dao.decrement_stock(item["item_id"], item["quantity"])
-            if item.get("variant_id"):
-                decrement_variant(conn, item["variant_id"], item["quantity"])
+        try:
+            consume_stock(cursor, receipt_items)
+        except ValueError as error:
+            conn.rollback()
+            return jsonify({"status": "error", "message": str(error)}), 409
 
         change_due = round(cash_tendered - total_due, 2)
 
@@ -291,6 +312,8 @@ def process_cash_checkout():
             discount_info=discount_info
         )
 
+        conn.commit()
+
         return jsonify({
             "status": "success",
             "subtotal": round(subtotal, 2),
@@ -303,10 +326,13 @@ def process_cash_checkout():
         }), 200
 
     except Exception as e:
+        if "conn" in locals(): conn.rollback()
         return jsonify({"status": "error", "message": str(e)}), 500
     finally:
         if "cursor" in locals(): cursor.close()
-        if "conn" in locals() and conn.is_connected(): conn.close()
+        if "conn" in locals() and conn.is_connected():
+            conn.rollback()
+            conn.close()
 
 @app.route("/api/checkout/card", methods=["POST"])
 def process_card_checkout():
@@ -314,7 +340,10 @@ def process_card_checkout():
     if not data or "cart" not in data or "card_number" not in data:
         return jsonify({"status": "error", "message": "Malformed payload."}), 400
 
-    cart = data["cart"]
+    try:
+        cart = normalize_cart(data["cart"])
+    except ValueError as error:
+        return jsonify({"status": "error", "message": str(error)}), 400
     card_number = str(data["card_number"])
     student_id = data.get("student_id", "")
     employee_id = data.get("employee_id", "")
@@ -332,6 +361,7 @@ def process_card_checkout():
 
     try:
         conn = get_db_connection()
+        conn.start_transaction()
         cursor = conn.cursor(dictionary=True)
         multibuy_rules = discount_dao_manager.get_multibuy_rules()
 
@@ -339,7 +369,7 @@ def process_card_checkout():
             item_id = req_item.get("item_id")
             quantity = req_item.get("quantity", 1)
 
-            cursor.execute("SELECT name, unit_price, tax_rate, stock_quantity, category FROM inventory WHERE item_id = %s", (item_id,))
+            cursor.execute("SELECT name, unit_price, tax_rate, stock_quantity, category FROM inventory WHERE item_id = %s FOR UPDATE", (item_id,))
             db_item = cursor.fetchone()
 
             if not db_item:
@@ -360,6 +390,8 @@ def process_card_checkout():
             receipt_items.append({
                 "item_id": item_id,
                 "variant_id": variant["variant_id"] if variant else None,
+                "size": variant["size"] if variant else None,
+                "color": variant["color"] if variant else None,
                 "name": line_name,
                 "category": db_item["category"],
                 "quantity": quantity,
@@ -384,10 +416,11 @@ def process_card_checkout():
 
         total_due = round(subtotal - discount_total + total_tax, 2)
 
-        for item in receipt_items:
-            dao.decrement_stock(item["item_id"], item["quantity"])
-            if item.get("variant_id"):
-                decrement_variant(conn, item["variant_id"], item["quantity"])
+        try:
+            consume_stock(cursor, receipt_items)
+        except ValueError as error:
+            conn.rollback()
+            return jsonify({"status": "error", "message": str(error)}), 409
 
         receipt_data = generate_receipt(
             cart_items=receipt_items,
@@ -398,6 +431,8 @@ def process_card_checkout():
             payment_details={"card_last4": card_last4},
             discount_info=discount_info
         )
+
+        conn.commit()
 
         return jsonify({
             "status": "success",
@@ -410,10 +445,13 @@ def process_card_checkout():
         }), 200
 
     except Exception as e:
+        if "conn" in locals(): conn.rollback()
         return jsonify({"status": "error", "message": str(e)}), 500
     finally:
         if "cursor" in locals(): cursor.close()
-        if "conn" in locals() and conn.is_connected(): conn.close()
+        if "conn" in locals() and conn.is_connected():
+            conn.rollback()
+            conn.close()
 
 # ---------------------------------------------------------
 # CATALOG & MANAGER ENDPOINTS
