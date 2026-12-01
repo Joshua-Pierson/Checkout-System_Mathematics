@@ -46,3 +46,29 @@ test('voucher decline exposes error code and status so the UI can safely retry',
  try{await assert.rejects(checkoutVoucher([],payload.voucher_code,'10001','','REQ',22),e=>e.status===402&&e.code==='INSUFFICIENT_VOUCHER_BALANCE');}
  finally{globalThis.fetch=original;}
 });
+
+
+test('voucher API forwards staff approval and cash/card split payment details', async () => {
+ const original = globalThis.fetch;
+ try {
+  for (const second of [{method:'cash',cash_tendered:30}, {method:'card',card_number:'4242424242424242'}]) {
+   globalThis.fetch = async (_url, options) => {
+    const body=JSON.parse(options.body);
+    assert.equal(body.staff_id,'STAFF01');
+    assert.equal(body.pin,'1234');
+    assert.deepEqual(body.second_payment,second);
+    return {ok:true,json:async()=>({status:'success'})};
+   };
+   await checkoutVoucher([],payload.voucher_code,'10001','','REQ',22,{staff_id:'STAFF01',pin:'1234'},second);
+  }
+ } finally {globalThis.fetch=original;}
+});
+test('pending split payment pins payment details and approver without storing credentials',async()=>{
+ const saved=storage();
+ const data={...payload,staff_id:'STAFF01',pin:'SECRET-PIN',second_payment:{method:'card',card_number:'4242424242424242'}};
+ const first=await voucherAttempt(data,saved);
+ assert.equal(await voucherAttempt({...data,pin:'CORRECTED-PIN'},saved),first);
+ await assert.rejects(voucherAttempt({...data,staff_id:'STAFF02'},saved),/different voucher payment/);
+ await assert.rejects(voucherAttempt({...data,second_payment:{method:'cash',cash_tendered:30}},saved),/different voucher payment/);
+ assert.doesNotMatch([...saved.data.values()].join(''),/SECRET-PIN|STAFF01|4242424242424242|PRIVATE-VOUCHER/);
+});

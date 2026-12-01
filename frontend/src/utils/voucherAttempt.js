@@ -5,6 +5,7 @@ export async function voucherAttempt(payload, storage) {
   if (!globalThis.crypto?.subtle || !globalThis.crypto?.randomUUID) throw new Error('Voucher checkout requires HTTPS or localhost in a supported browser.');
   const bytes = new TextEncoder().encode(JSON.stringify({
     cart: [...payload.cart].sort((a, b) => a.item_id - b.item_id || (a.variant_id || 0) - (b.variant_id || 0)), student_id: payload.student_id, employee_id: payload.employee_id, voucher_code: payload.voucher_code,
+    staff_id: payload.staff_id || '', second_payment: payload.second_payment || null,
   }));
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const fingerprint = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');

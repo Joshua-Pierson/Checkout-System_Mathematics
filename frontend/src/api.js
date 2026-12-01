@@ -104,9 +104,10 @@ export const authorizeItemRemoval = (itemId, staffId, pin) => request('/api/cart
   method: 'DELETE', body: { item_id: Number(itemId), staff_id: staffId.trim(), pin },
 });
 
-export const checkoutVoucher = (cart, voucherCode, studentId, employeeId, requestId, expectedTotal) => request('/api/checkout/voucher', {
+export const checkoutVoucher = (cart, voucherCode, studentId, employeeId, requestId, expectedTotal, approval = {}, secondPayment = null) => request('/api/checkout/voucher', {
   method: 'POST', body: {
     cart: cartItems(cart), voucher_code: voucherCode.trim(), student_id: studentId.trim(),
     employee_id: employeeId?.trim() || '', request_id: requestId, expected_total: expectedTotal,
+    ...approval, ...(secondPayment ? { second_payment: secondPayment } : {}),
   },
 });

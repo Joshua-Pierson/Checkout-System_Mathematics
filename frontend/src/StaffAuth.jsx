@@ -32,5 +32,8 @@ export function StaffAuthProvider({ children }) {
     ...values, staff_id: staffId, pin,
   }), true);
   const savePriceChange = (values) => protectedRequest(({ staffId, pin }) => saveStaffPriceChange({ ...values, staffId, pin }, api));
-  return <StaffContext.Provider value={{ staff, isManager: canManage(staff), canOverride: canOverride(staff), login, logout, authorizeRemoval, savePriceChange, authorizeCatalogPriceChange }}>{children}</StaffContext.Provider>;
+  const approveVoucherPayment = (cart, code, studentId, employeeId, requestId, total, secondPayment) => protectedRequest(
+    ({ staffId, pin }) => api.checkoutVoucher(cart, code, studentId, employeeId, requestId, total, { staff_id: staffId, pin }, secondPayment)
+  );
+  return <StaffContext.Provider value={{ staff, isManager: canManage(staff), canOverride: canOverride(staff), login, logout, authorizeRemoval, savePriceChange, authorizeCatalogPriceChange, approveVoucherPayment }}>{children}</StaffContext.Provider>;
 }

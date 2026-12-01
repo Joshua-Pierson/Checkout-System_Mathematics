@@ -13,7 +13,10 @@ import pytest
 BACKEND = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, BACKEND)
 os.environ.setdefault("DB_HOST", "127.0.0.1")
-os.environ["DB_NAME"] = os.environ.get("TEST_DB_NAME", "checkout_test")
+test_database = os.environ.get("TEST_DB_NAME", "checkout_test")
+if test_database.lower() in {"pos_inventory", "checkout_system"}:
+    raise RuntimeError("Use a separate test database, not the application database.")
+os.environ["DB_NAME"] = test_database
 
 mysql = pytest.importorskip("mysql.connector")
 from mysql_dao import InventoryModel  # noqa: E402

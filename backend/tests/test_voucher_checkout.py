@@ -1,6 +1,11 @@
-"""Run without MySQL: python backend/test_voucher_checkout.py.
+"""Run without MySQL: python backend/tests/test_voucher_checkout.py.
 SQLite exercises real commit/rollback behavior; it does not test MySQL row locks.
 """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import hashlib
 import json
 import sqlite3
@@ -113,7 +118,7 @@ class VoucherTests(unittest.TestCase):
             self.pay(cart=[{'item_id':1007,'quantity':6},{'item_id':1007,'quantity':6}],expected_total=132)
         self.assertEqual(self.scalar('SELECT balance FROM financial_aid_vouchers'),100)
     def test_write_failure_rolls_back_debit_and_inventory(self):
-        for fail_on in ['UPDATE inventory','INSERT INTO sale_items','INSERT INTO voucher_payments']:
+        for fail_on in ['UPDATE inventory','INSERT INTO sale_items','INSERT INTO voucher_approvals','INSERT INTO voucher_payments']:
             with self.subTest(fail_on=fail_on):
                 self.conn.fail_on=fail_on
                 with self.assertRaises(RuntimeError):self.pay()
