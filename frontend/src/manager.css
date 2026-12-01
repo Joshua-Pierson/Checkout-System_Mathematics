@@ -24,6 +24,9 @@ section[aria-labelledby='manager-heading'] [role='status']:not(:empty) { padding
 .manager-actions button:hover:not(:disabled) { background: #e1eed9; color: #19462d; border-color: #c0d7b7; }
 .manager-actions button[aria-pressed='true']:hover:not(:disabled) { background: var(--green-dark); color: white; }
 .manager-form-panel { padding-top: 4px; }
+.apparel-stock-form fieldset { max-width: 440px; display: grid; gap: 12px; }
+.apparel-stock-form label { display: grid; gap: 5px; }
+.apparel-stock-form button { justify-self: start; }
 .manager-student-return { margin-top: 28px; background: white; color: var(--green); border-color: #ccdcca; font-size: 12px; }
 @media (max-width: 600px) { .manager-actions { flex-direction: column; } .manager-actions button { text-align: left; } }
 

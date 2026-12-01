@@ -35,6 +35,9 @@ export async function fetchCategories(signal) {
 export const createItem = (item) => request('/api/items', { method: 'POST', body: item });
 export const updateItem = (id, item) => request(`/api/items/${id}`, { method: 'PUT', body: item });
 export const deleteItem = (id) => request(`/api/items/${id}`, { method: 'DELETE' });
+export const updateVariantStock = (id, values) => request(`/api/manager/items/${id}/variant-stock`, {
+  method: 'PUT', body: values,
+});
 const cartItems = aggregateCart;
 
 export const calculateCart = (cart, studentId, signal, employeeId) => request('/api/cart/calculate', { 

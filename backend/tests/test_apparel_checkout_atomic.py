@@ -73,6 +73,54 @@ def test_inventory_exposes_real_variant_quantities(shop):
     assert response.status_code==200,response.get_json()
     assert [(row['size'],row['stock_quantity']) for row in response.get_json()['data'][0]['variants']]==[('L',1),('M',5)]
 
+
+def save_stock(client, **changes):
+    payload = {
+        'staff_id': 'manager-test', 'pin': '6789', 'size': 'M', 'color': 'Navy',
+        'stock_quantity': 0, 'expected_stock': 5,
+    }
+    return client.put('/api/manager/items/2001/variant-stock', json={**payload, **changes})
+
+
+def test_manager_can_set_zero_and_add_variant(shop, monkeypatch):
+    client, db, _ = shop
+    monkeypatch.setattr(main.auth_manager, 'verify_staff_credentials',
+                        lambda *_: (True, {'role': 'manager'}))
+    response = save_stock(client)
+    assert response.status_code == 200
+    assert response.get_json()['stock_quantity'] == 1
+    assert stocks(db) == [0, 1]
+
+    response = save_stock(client, size='S', color='Black', stock_quantity=7, expected_stock=None)
+    assert response.status_code == 200
+    assert response.get_json()['stock_quantity'] == 8
+    assert stocks(db) == [0, 1, 7]
+    assert db.execute('SELECT stock_quantity FROM inventory').fetchone()[0] == 8
+
+
+def test_manager_stock_rejects_stale_invalid_and_unauthorized_updates(shop, monkeypatch):
+    client, db, _ = shop
+    monkeypatch.setattr(main.auth_manager, 'verify_staff_credentials',
+                        lambda *_: (True, {'role': 'cashier'}))
+    assert save_stock(client).status_code == 403
+
+    monkeypatch.setattr(main.auth_manager, 'verify_staff_credentials',
+                        lambda *_: (True, {'role': 'admin'}))
+    assert save_stock(client, expected_stock=4).status_code == 409
+    assert save_stock(client, expected_stock=None).status_code == 409
+    assert save_stock(client, stock_quantity=1.5).status_code == 400
+    assert stocks(db) == [5, 1]
+
+
+def test_manager_stock_rolls_back_when_total_cannot_be_saved(shop, monkeypatch):
+    client, db, conn = shop
+    monkeypatch.setattr(main.auth_manager, 'verify_staff_credentials',
+                        lambda *_: (True, {'role': 'manager'}))
+    conn.fail_on = 'UPDATE inventory'
+    assert save_stock(client).status_code == 500
+    assert stocks(db) == [5, 1]
+    assert db.execute('SELECT stock_quantity FROM inventory').fetchone()[0] == 6
+
 @pytest.mark.parametrize('payload', [
     {'cart':[{'item_id':2001,'variant_id':1,'quantity':2}],'cash_tendered':1},
     {'cart':[{'item_id':2001,'variant_id':1,'quantity':-2}],'cash_tendered':200},

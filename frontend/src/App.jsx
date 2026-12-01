@@ -73,6 +73,7 @@ export default function App() {
       {view === 'manager' && <section aria-label="Manager access">
         {isManager ? <ManagerCatalog onDiscountsSaved={() => setPricingVersion((version) => version + 1)} {...inventory}
           onSaved={() => { dispatch({ type: 'cancel' }); setInventoryVersion((version) => version + 1); }}
+          onInventoryRefresh={() => setInventoryVersion((version) => version + 1)}
           onStudent={() => setView('student')} /> : <>
           {staff && <p role="alert">Your staff account cannot access Manager tools. Use the Staff tab, or sign in here with a manager account.</p>}
           <StaffLogin key="manager-login" portal="manager" />

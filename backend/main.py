@@ -12,6 +12,7 @@ from course_dao import CourseDAO
 from auth_service import AuthService
 from audit_dao import AuditDAO
 from apparel_variants import list_variants, check_variant, normalize_cart, consume_stock
+from apparel_admin import MAX_STOCK, StockConflict, set_stock
 
 app = Flask(__name__)
 CORS(app, resources={r"/api/*": {"origins": "*"}})
@@ -457,6 +458,34 @@ def process_card_checkout():
 # CATALOG & MANAGER ENDPOINTS
 # ---------------------------------------------------------
 
+@app.route("/api/manager/items/<int:item_id>/variant-stock", methods=["PUT"])
+def update_variant_stock(item_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Invalid stock update."}), 400
+    if not all(isinstance(data.get(field), str) and data[field].strip() for field in ("staff_id", "pin")):
+        return jsonify({"status": "error", "message": "Manager sign-in is required."}), 401
+    try:
+        authenticated, profile = auth_manager.verify_staff_credentials(data["staff_id"], data["pin"])
+        if not authenticated:
+            return jsonify({"status": "error", "message": "Invalid Staff ID or PIN."}), 401
+        if profile["role"].strip().lower() not in {"manager", "admin"}:
+            return jsonify({"status": "error", "message": "A manager account is required."}), 403
+        expected = data.get("expected_stock")
+        if "expected_stock" not in data or (expected is not None and
+                (type(expected) is not int or not 0 <= expected <= MAX_STOCK)):
+            return jsonify({"status": "error", "message": "Select an existing variant or add a new one."}), 400
+        total = set_stock(item_id, data.get("size"), data.get("color"), data.get("stock_quantity"),
+                          expected_stock=expected, connect=get_db_connection)
+        return jsonify({"status": "success", "stock_quantity": total})
+    except StockConflict as error:
+        return jsonify({"status": "error", "message": str(error)}), 409
+    except ValueError as error:
+        return jsonify({"status": "error", "message": str(error)}), 400
+    except Exception:
+        app.logger.exception("Could not update apparel stock")
+        return jsonify({"status": "error", "message": "Could not save apparel stock."}), 500
+
 @app.route("/api/items", methods=["POST"])
 def create_item():
     data = request.get_json()
@@ -474,6 +503,8 @@ def update_item_route(item_id):
         if success:
             return jsonify({"status": "success", "message": f"Item {item_id} updated"}), 200
         return jsonify({"status": "error", "message": f"Item {item_id} not found"}), 404
+    except ValueError as e:
+        return jsonify({"status": "error", "message": str(e)}), 400
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 

@@ -90,6 +90,7 @@ export default function CatalogForm({ action, onBack, onSaved, embedded = false,
     {action === 'add' && <p>The database assigns the item ID.</p>}
     {action !== 'remove' && <p>You can change the price here. A price change requires a reason and approval using your signed-in staff account. Use an existing category. Tax rate example: 0.0825 for 8.25%, or 0 for exempt.</p>}
     {action !== 'remove' && <p>Example deal: quantity 3, bundle price 15.00. Leave both deal fields blank for regular pricing (this clears an existing deal when editing).</p>}
+    {action === 'edit' && <p>Use Manage Apparel Stock to edit quantities by size and color.</p>}
     <form ref={formRef} id={`${action}Form`} onSubmit={submit}>
       <fieldset disabled={busy}>
         {visible.map((field) => <span key={field.name}>

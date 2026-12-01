@@ -7,16 +7,18 @@ import BundleForm from './manager/BundleForm.jsx';
 import CatalogList from './manager/CatalogList.jsx';
 import PriceChangeForm from './manager/PriceChangeForm.jsx';
 import DiscountRules from './manager/DiscountRules.jsx';
+import ApparelStockForm from './manager/ApparelStockForm.jsx';
 
 const actions = [
   { value: 'add', label: 'Add to Catalog' },
   { value: 'edit', label: 'Edit Catalog' },
+  { value: 'apparel', label: 'Manage Apparel Stock' },
   { value: 'price', label: 'Change Item Price' },
   { value: 'remove', label: 'Remove From Catalog' },
   { value: 'bundles', label: 'Manage Multi-Buy Bundles' },
 ];
 
-export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, catalog, status, error }) {
+export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, onInventoryRefresh, catalog, status, error }) {
   const [action, setAction] = useState('add');
   const [saving, setSaving] = useState(false);
   const { isManager } = useStaffAuth();
@@ -38,6 +40,8 @@ export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, c
         <PriceChangeForm key={action} catalog={catalog} status={status} onSaved={onSaved} onBusyChange={setSaving} />
       ) : action === 'bundles' ? (
         <BundleForm catalog={catalog} status={status} error={error} onBusyChange={setSaving} />
+      ) : action === 'apparel' ? (
+        <ApparelStockForm catalog={catalog} status={status} error={error} onInventoryRefresh={onInventoryRefresh} onBusyChange={setSaving} />
       ) : (
         <CatalogForm key={action} action={action} onSaved={onSaved} embedded onBusyChange={setSaving} />
       )}

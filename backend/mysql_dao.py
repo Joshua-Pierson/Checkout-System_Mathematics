@@ -79,6 +79,12 @@ class InventoryModel:
         try:
             conn = self.get_connection()
             cursor = conn.cursor()
+            if "stock_quantity" in data:
+                cursor.execute("SELECT item_id FROM inventory WHERE item_id = %s FOR UPDATE", (item_id,))
+                cursor.fetchone()
+                cursor.execute("SELECT variant_id FROM apparel_variants WHERE item_id = %s LIMIT 1", (item_id,))
+                if cursor.fetchone():
+                    raise ValueError("Use Manage Apparel Stock to change stock for this item.")
             cursor.execute(query, tuple(values))
             conn.commit()
             return cursor.rowcount > 0

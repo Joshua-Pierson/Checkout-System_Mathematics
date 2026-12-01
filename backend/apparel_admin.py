@@ -19,31 +19,60 @@ def setup():
         conn.close()
 
 
-def set_stock(item_id, size, color, stock):
-    size, color = size.strip(), color.strip()
-    if not size or len(size) > 10 or not color or len(color) > 30 or stock < 0:
+MAX_STOCK = 2_147_483_647
+_UNCONDITIONAL = object()
+
+
+class StockConflict(ValueError):
+    pass
+
+
+def set_stock(item_id, size, color, stock, *, expected_stock=_UNCONDITIONAL, connect=None):
+    """Set a variant's count and recalculate the product total in one transaction."""
+    size = size.strip() if isinstance(size, str) else ''
+    color = color.strip() if isinstance(color, str) else ''
+    if not 1 <= len(size) <= 10 or not 1 <= len(color) <= 30:
         raise ValueError('Enter a size (1–10 characters), color (1–30 characters), and nonnegative stock.')
-    conn = InventoryModel().get_connection()
-    cursor = conn.cursor(dictionary=True)
+    if type(stock) is not int or not 0 <= stock <= MAX_STOCK:
+        raise ValueError(f'Enter a whole-number quantity between 0 and {MAX_STOCK:,}.')
+    conn = (connect or InventoryModel().get_connection)()
+    cursor = None
     try:
+        cursor = conn.cursor(dictionary=True)
         conn.start_transaction()
         cursor.execute('SELECT category FROM inventory WHERE item_id = %s FOR UPDATE', (item_id,))
         item = cursor.fetchone()
         if not item or item['category'].strip().lower() != 'apparel':
             raise ValueError('Choose an existing apparel item.')
-        cursor.execute('''INSERT INTO apparel_variants (item_id, size, color, stock_quantity)
-                          VALUES (%s,%s,%s,%s)
-                          ON DUPLICATE KEY UPDATE stock_quantity = VALUES(stock_quantity)''', (item_id, size, color, stock))
+        cursor.execute('''SELECT variant_id, stock_quantity FROM apparel_variants
+                          WHERE item_id = %s AND size = %s AND color = %s FOR UPDATE''',
+                       (item_id, size, color))
+        existing = cursor.fetchone()
+        if expected_stock is None and existing is not None:
+            raise StockConflict('That size and color already exist. Select the existing variant to update it.')
+        if expected_stock is not _UNCONDITIONAL and expected_stock is not None and (
+            existing is None or existing['stock_quantity'] != expected_stock
+        ):
+            raise StockConflict('Stock changed since you opened this item. Review the refreshed quantity and try again.')
+        if existing is None:
+            cursor.execute('''INSERT INTO apparel_variants (item_id, size, color, stock_quantity)
+                              VALUES (%s, %s, %s, %s)''', (item_id, size, color, stock))
+        else:
+            cursor.execute('UPDATE apparel_variants SET stock_quantity = %s WHERE variant_id = %s',
+                           (stock, existing['variant_id']))
         cursor.execute('SELECT COALESCE(SUM(stock_quantity), 0) AS total FROM apparel_variants WHERE item_id = %s', (item_id,))
         total = int(cursor.fetchone()['total'])
+        if total > MAX_STOCK:
+            raise ValueError(f'Total item stock cannot exceed {MAX_STOCK:,}.')
         cursor.execute('UPDATE inventory SET stock_quantity = %s WHERE item_id = %s', (total, item_id))
         conn.commit()
-        print(f'{item_id}: {size} / {color} now has {stock}. Product total: {total}.')
+        return total
     except Exception:
         conn.rollback()
         raise
     finally:
-        cursor.close()
+        if cursor is not None:
+            cursor.close()
         conn.close()
 
 
@@ -60,4 +89,5 @@ if __name__ == '__main__':
     if args.action == 'setup':
         setup()
     else:
-        set_stock(args.item_id, args.size, args.color, args.stock)
+        total = set_stock(args.item_id, args.size, args.color, args.stock)
+        print(f'{args.item_id}: {args.size.strip()} / {args.color.strip()} now has {args.stock}. Product total: {total}.')
