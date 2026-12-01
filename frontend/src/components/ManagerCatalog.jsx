@@ -8,6 +8,7 @@ import CatalogList from './manager/CatalogList.jsx';
 import PriceChangeForm from './manager/PriceChangeForm.jsx';
 import DiscountRules from './manager/DiscountRules.jsx';
 import ApparelStockForm from './manager/ApparelStockForm.jsx';
+import CashDrawerSettings from './manager/CashDrawerSettings.jsx';
 
 const actions = [
   { value: 'add', label: 'Add to Catalog' },
@@ -16,6 +17,7 @@ const actions = [
   { value: 'price', label: 'Change Item Price' },
   { value: 'remove', label: 'Remove From Catalog' },
   { value: 'bundles', label: 'Manage Multi-Buy Bundles' },
+  { value: 'cashDrawer', label: 'Cash Drawer Settings' },
 ];
 
 export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, onInventoryRefresh, catalog, status, error }) {
@@ -40,9 +42,11 @@ export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, o
         <PriceChangeForm key={action} catalog={catalog} status={status} onSaved={onSaved} onBusyChange={setSaving} />
       ) : action === 'bundles' ? (
         <BundleForm catalog={catalog} status={status} error={error} onBusyChange={setSaving} />
-      ) : action === 'apparel' ? (
+     ) : action === 'apparel' ? (
         <ApparelStockForm catalog={catalog} status={status} error={error} onInventoryRefresh={onInventoryRefresh} onBusyChange={setSaving} />
-      ) : (
+    ) : action === 'cashDrawer' ? (
+        <CashDrawerSettings />
+    ) : (
         <CatalogForm key={action} action={action} onSaved={onSaved} embedded onBusyChange={setSaving} />
       )}
     </div>

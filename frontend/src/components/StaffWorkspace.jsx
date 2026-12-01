@@ -8,12 +8,23 @@ export default function StaffWorkspace({ catalog, status, error, cart, dispatch,
   const { canOverride } = useStaffAuth();
   const [busy, setBusy] = useState(false);
   const [removal, setRemoval] = useState(null);
+
+  const drawerBalance = 30;
+  const threshold = 25;
+  const lowChange = drawerBalance < threshold;
   if (!canOverride) return <p role="alert">Staff login is required to use staff tools.</p>;
   const close = () => { setRemoval(null); setBusy(false); };
   return <>
     <p className="eyebrow">STAFF WORKSPACE</p>
     <h1 id="staff-heading">Staff tools</h1>
     <p>Approve price changes with a reason and remove items from the current student transaction. Each action is checked and recorded by the backend.</p>
+    {lowChange && (
+  <div role="alert">
+    Warning: Cash drawer is low on change.
+    Current balance: ${drawerBalance}
+    {' '}| Minimum required: ${threshold}
+  </div>
+)}
     <fieldset className="staff-tools-fieldset" disabled={busy}>
       <section className="staff-transaction" aria-labelledby="staff-transaction-heading">
         <h2 id="staff-transaction-heading">Current student transaction</h2>
