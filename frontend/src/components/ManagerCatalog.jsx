@@ -9,6 +9,7 @@ import PriceChangeForm from './manager/PriceChangeForm.jsx';
 import DiscountRules from './manager/DiscountRules.jsx';
 import ApparelStockForm from './manager/ApparelStockForm.jsx';
 import CashDrawerSettings from './manager/CashDrawerSettings.jsx';
+import DailySalesReport from './manager/DailySalesReport.jsx';
 
 const actions = [
   { value: 'add', label: 'Add to Catalog' },
@@ -18,6 +19,7 @@ const actions = [
   { value: 'remove', label: 'Remove From Catalog' },
   { value: 'bundles', label: 'Manage Multi-Buy Bundles' },
   { value: 'cashDrawer', label: 'Cash Drawer Settings' },
+  { value: 'dailySales', label: 'Daily Sales Report' },
 ];
 
 export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, onInventoryRefresh, catalog, status, error }) {
@@ -37,19 +39,44 @@ export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, o
         aria-pressed={action === entry.value} disabled={saving}
         onClick={() => setAction(entry.value)}>{entry.label}</button>)}
     </div>
-    <div className="manager-form-panel">
-      {action === 'price' ? (
-        <PriceChangeForm key={action} catalog={catalog} status={status} onSaved={onSaved} onBusyChange={setSaving} />
-      ) : action === 'bundles' ? (
-        <BundleForm catalog={catalog} status={status} error={error} onBusyChange={setSaving} />
-     ) : action === 'apparel' ? (
-        <ApparelStockForm catalog={catalog} status={status} error={error} onInventoryRefresh={onInventoryRefresh} onBusyChange={setSaving} />
-    ) : action === 'cashDrawer' ? (
-        <CashDrawerSettings />
-    ) : (
-        <CatalogForm key={action} action={action} onSaved={onSaved} embedded onBusyChange={setSaving} />
-      )}
-    </div>
+<div className="manager-form-panel">
+  {action === 'price' ? (
+    <PriceChangeForm
+      key={action}
+      catalog={catalog}
+      status={status}
+      onSaved={onSaved}
+      onBusyChange={setSaving}
+    />
+  ) : action === 'bundles' ? (
+    <BundleForm
+      catalog={catalog}
+      status={status}
+      error={error}
+      onBusyChange={setSaving}
+    />
+  ) : action === 'apparel' ? (
+    <ApparelStockForm
+      catalog={catalog}
+      status={status}
+      error={error}
+      onInventoryRefresh={onInventoryRefresh}
+      onBusyChange={setSaving}
+    />
+  ) : action === 'cashDrawer' ? (
+    <CashDrawerSettings />
+  ) : action === 'dailySales' ? (
+    <DailySalesReport />
+  ) : (
+    <CatalogForm
+      key={action}
+      action={action}
+      onSaved={onSaved}
+      embedded
+      onBusyChange={setSaving}
+    />
+  )}
+</div>
     <button className="manager-student-return" type="button" disabled={saving} onClick={onStudent}>Back to Student View</button>
   </>;
 }
