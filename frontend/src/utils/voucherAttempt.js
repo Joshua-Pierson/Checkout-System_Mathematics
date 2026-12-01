@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'checkout.pendingVoucherPayment.v1';
 
-// Persist only a request fingerprint and random ID, never the voucher code.
+// Persist the request fingerprint, random ID, and approved amounts for retries.
 export async function voucherAttempt(payload, storage) {
   if (!globalThis.crypto?.subtle || !globalThis.crypto?.randomUUID) throw new Error('Voucher checkout requires HTTPS or localhost in a supported browser.');
   const bytes = new TextEncoder().encode(JSON.stringify({
@@ -15,9 +15,12 @@ export async function voucherAttempt(payload, storage) {
   if (saved && saved.fingerprint !== fingerprint) throw new Error('A different voucher payment is awaiting confirmation in this browser tab. Retry the original voucher and cart first.');
   if (saved && typeof saved.request_id === 'string') return saved.request_id;
   const request_id = crypto.randomUUID();
-  try { storage.setItem(STORAGE_KEY, JSON.stringify({ fingerprint, request_id })); }
+  try { storage.setItem(STORAGE_KEY, JSON.stringify({ fingerprint, request_id, quote: payload.quote })); }
   catch { throw new Error('Browser session storage is unavailable. Voucher payment was not submitted.'); }
   return request_id;
+}
+export function pendingVoucherQuote(storage) {
+  return JSON.parse((storage ?? window.sessionStorage).getItem(STORAGE_KEY) || 'null')?.quote;
 }
 export function clearVoucherAttempt(storage) {
   try { (storage ?? window.sessionStorage).removeItem(STORAGE_KEY); return true; }

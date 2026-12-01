@@ -1,15 +1,14 @@
+import { useRef, useState } from 'react';
 import { useStaffAuth } from '../StaffAuth.jsx';
 import StaffLogin from './StaffLogin.jsx';
-import { voucherAttempt, clearVoucherAttempt, hasPendingVoucherAttempt } from '../utils/voucherAttempt.js';
-import { useRef } from 'react';
+import { voucherAttempt, clearVoucherAttempt, hasPendingVoucherAttempt, pendingVoucherQuote } from '../utils/voucherAttempt.js';
 import { aggregateCart, cartKey } from '../utils/apparel.js';
-import { useState } from 'react';
 import { discountLabel } from '../utils/discounts.js';
 import { checkout, checkoutCard } from '../api.js';
 import { money, linePricing } from '../utils/cart.js';
 
 export default function CheckoutReceipt({ cart, totalsReady, busy, setBusy, studentId, employeeId = '', expectedTotal, onRefreshTotals, onNewTransaction }) {
-  const { staff, approveVoucherPayment } = useStaffAuth();
+  const { staff, approveVoucher, completeVoucherPayment } = useStaffAuth();
   const [loginBusy, setLoginBusy] = useState(false);
   const [secondMethod, setSecondMethod] = useState('');
   const [secondCash, setSecondCash] = useState('');
@@ -19,18 +18,51 @@ export default function CheckoutReceipt({ cart, totalsReady, busy, setBusy, stud
   const [pendingVoucher, setPendingVoucher] = useState(() => hasPendingVoucherAttempt());
   const [method, setMethod] = useState(() => hasPendingVoucherAttempt() ? 'voucher' : 'cash');
   const [voucherCode, setVoucherCode] = useState('');
+  const [approval, setApproval] = useState(null);
   const submitting = useRef(false);
   const [cash, setCash] = useState('');
   const [card, setCard] = useState('');
 
+  const voucherSelected = method === 'voucher';
+  const currentApproval = totalsReady && approval?.approved_by === staff?.staff_id
+    && approval?.total_due === Number(expectedTotal) ? approval : null;
+  const voucherReady = Boolean(staff && !loginBusy && voucherCode.trim() && studentId?.trim());
+  const showSplit = currentApproval?.remaining_due > 0 || (pendingVoucher && !currentApproval);
+  const paymentReady = !busy && !result && cart.length > 0 && (totalsReady || (voucherSelected && pendingVoucher));
+  const splitReady = secondMethod === 'cash' ? secondCash !== '' && Number.isFinite(Number(secondCash)) && Number(secondCash) >= 0
+    : secondMethod === 'card' ? Boolean(secondCard.trim()) : pendingVoucher && !currentApproval;
+  const canSubmit = paymentReady && (voucherSelected
+    ? voucherReady && Boolean(currentApproval || pendingVoucher) && (!showSplit || splitReady)
+    : !pendingVoucher && Boolean(method === 'cash' ? cash : card));
+  const canApprove = paymentReady && totalsReady && voucherReady && !pendingVoucher;
+
+  function resetApproval() {
+    setApproval(null);
+    setSecondMethod('');
+    setSecondCash('');
+    setSecondCard('');
+  }
+
+  async function approve() {
+    if (!canApprove || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setMessage('Checking voucher...');
+    resetApproval();
+    try {
+      setApproval(await approveVoucher(cart, voucherCode, studentId, employeeId, expectedTotal));
+      setMessage('Voucher approved.');
+    } catch (error) {
+      if (error.code === 'PRICE_CHANGED') onRefreshTotals?.();
+      setMessage(error.message);
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
   async function submit() {
-    if (!cart.length || !totalsReady || busy || result || submitting.current) return;
-    if (pendingVoucher && method !== 'voucher') return;
-    if (method === 'cash' && !cash) return;
-    if (method === 'card' && !card) return;
-    if (method === 'voucher' && (!voucherCode.trim() || !studentId?.trim())) { setMessage('Enter your student ID above and your voucher code.'); return; }
-    if (method === 'voucher' && (!staff || loginBusy)) { setMessage('A staff member must sign in to approve the voucher payment.'); return; }
-    if (method === 'voucher' && ((secondMethod === 'cash' && (!secondCash || !Number.isFinite(Number(secondCash)) || Number(secondCash) < 0)) || (secondMethod === 'card' && !secondCard.trim()))) { setMessage('Enter the cash tendered or card number for the remaining amount.'); return; }
+    if (!canSubmit || submitting.current) return;
     submitting.current = true;
     let requestSubmitted = false;
     
@@ -40,17 +72,27 @@ export default function CheckoutReceipt({ cart, totalsReady, busy, setBusy, stud
     
     try {
       let response;
-      if (method === 'voucher') {
+      if (voucherSelected) {
+        let secondPayment = null;
+        if (showSplit && secondMethod === 'cash') secondPayment = { method: 'cash', cash_tendered: Number(secondCash) };
+        if (showSplit && secondMethod === 'card') secondPayment = { method: 'card', card_number: secondCard.trim() };
+        const quote = currentApproval && { total: currentApproval.total_due, voucherAmount: currentApproval.voucher_amount };
+        const requestId = await voucherAttempt({
+          cart: aggregateCart(cart), voucher_code: voucherCode.trim(), student_id: studentId.trim(),
+          employee_id: employeeId.trim(), staff_id: staff.staff_id, second_payment: secondPayment, quote,
+        });
+        const savedQuote = pendingVoucherQuote();
         setPendingVoucher(true);
-        const secondPayment = secondMethod === 'cash' ? { method: 'cash', cash_tendered: Number(secondCash) } : secondMethod === 'card' ? { method: 'card', card_number: secondCard.trim() } : null;
-        const requestId = await voucherAttempt({ cart: aggregateCart(cart), voucher_code: voucherCode.trim(), student_id: studentId.trim(), employee_id: employeeId.trim(), staff_id: staff.staff_id, second_payment: secondPayment });
         requestSubmitted = true;
-        response = await approveVoucherPayment(cart, voucherCode, studentId, employeeId, requestId, expectedTotal, secondPayment);
+        response = await completeVoucherPayment(
+          cart, voucherCode, studentId, employeeId, requestId,
+          savedQuote?.total ?? (totalsReady ? expectedTotal : undefined), secondPayment, savedQuote?.voucherAmount,
+        );
       } else {
         response = method === 'cash' ? await checkout(cart, cash, studentId, employeeId) : await checkoutCard(cart, card, studentId, employeeId);
       }
       setResult({ ...response, items: cart.map((item) => ({ ...item })) });
-      if (method === 'voucher') {
+      if (voucherSelected) {
         const cleared = clearVoucherAttempt();
         setPendingVoucher(!cleared);
         setMessage(cleared ? 'Voucher payment complete. Balance and inventory updated.' : 'Payment complete. Browser payment record could not be cleared; close this tab before starting another sale.');
@@ -58,11 +100,14 @@ export default function CheckoutReceipt({ cart, totalsReady, busy, setBusy, stud
       setCash('');
       setCard('');
       setVoucherCode('');
-      setSecondCash('');
-      setSecondCard('');
+      resetApproval();
     } catch (error) {
-      if (method === 'voucher' && !requestSubmitted) setPendingVoucher(hasPendingVoucherAttempt());
-      if (method === 'voucher' && error.status >= 400 && error.status < 500) { setPendingVoucher(!clearVoucherAttempt()); }
+      if (voucherSelected && !requestSubmitted) setPendingVoucher(hasPendingVoucherAttempt());
+      if (voucherSelected && requestSubmitted && error.code && error.status >= 400 && error.status < 500
+        && !(pendingVoucher && error.code === 'STAFF_APPROVAL_REQUIRED')) {
+        setPendingVoucher(!clearVoucherAttempt());
+      }
+      if (error.code === 'PRICE_CHANGED' || error.code === 'VOUCHER_AMOUNT_CHANGED') resetApproval();
       if (error.code === 'PRICE_CHANGED') onRefreshTotals?.();
       setMessage(error.message); 
     } finally { 
@@ -78,9 +123,7 @@ export default function CheckoutReceipt({ cart, totalsReady, busy, setBusy, stud
     setCash(''); 
     setCard('');
     setVoucherCode('');
-    setSecondCash('');
-    setSecondCard('');
-    setSecondMethod('');
+    resetApproval();
   }
 
   return <>
@@ -115,24 +158,42 @@ export default function CheckoutReceipt({ cart, totalsReady, busy, setBusy, stud
       ) : (
         <div>
           <label htmlFor="voucher-code">Voucher code</label>
-          <input id="voucher-code" type="password" value={voucherCode} onChange={(event) => setVoucherCode(event.target.value)} autoComplete="off" disabled={busy || Boolean(result) || !cart.length || !totalsReady} />
-          <p>Enter the voucher code issued to you and its matching Student ID above. If its balance is too low, choose cash or card to pay the rest.</p>
-          <label htmlFor="voucher-second-method">Pay remaining amount with</label>
-          <select id="voucher-second-method" value={secondMethod} onChange={(event) => setSecondMethod(event.target.value)} disabled={busy || Boolean(result)}>
-            <option value="">Voucher only</option><option value="cash">Cash</option><option value="card">Card</option>
-          </select>
-          {secondMethod === 'cash' && <><label htmlFor="voucher-cash">Cash tendered for remaining amount ($)</label><input id="voucher-cash" type="number" min="0" step="0.01" value={secondCash} onChange={(event) => setSecondCash(event.target.value)} disabled={busy || Boolean(result)} /></>}
-          {secondMethod === 'card' && <><label htmlFor="voucher-card">Card number for remaining amount (Test: 4242 4242 4242 4242)</label><input id="voucher-card" type="text" autoComplete="off" value={secondCard} onChange={(event) => setSecondCard(event.target.value)} disabled={busy || Boolean(result)} /></>}
-          <p>The backend calculates the voucher charge and remaining amount. Extra cash or card details are ignored when the voucher covers the total.</p>
-          {staff ? <p>Voucher approval by {staff.name || staff.staff_id} ({staff.staff_id}). Processing payment records this approval.</p> : <StaffLogin onBusyChange={setLoginBusy} />}
-
+          <input id="voucher-code" type="password" value={voucherCode} onChange={(event) => {
+            setVoucherCode(event.target.value);
+            resetApproval();
+            setMessage('');
+          }} autoComplete="off" disabled={!paymentReady} />
+          {!studentId?.trim() && <p>Enter the Student ID assigned to this voucher above.</p>}
+          {!result && (staff ? <p>Signed in as {staff.name || staff.staff_id}.</p> : <StaffLogin onBusyChange={setLoginBusy} />)}
+          {currentApproval && !result && <p aria-live="polite">
+            Voucher covers <strong>${currentApproval.voucher_amount.toFixed(2)}</strong>. Remaining due <strong>${currentApproval.remaining_due.toFixed(2)}</strong>.
+          </p>}
+          {showSplit && !result && <>
+            <label htmlFor="voucher-second-method">Pay remaining amount with</label>
+            <select id="voucher-second-method" value={secondMethod} onChange={(event) => setSecondMethod(event.target.value)} disabled={!paymentReady}>
+              <option value="">{pendingVoucher && !currentApproval ? 'Voucher only' : 'Choose cash or card'}</option>
+              <option value="cash">Cash</option>
+              <option value="card">Card</option>
+            </select>
+            {secondMethod === 'cash' && <>
+              <label htmlFor="voucher-cash">Cash tendered for remaining amount ($)</label>
+              <input id="voucher-cash" type="number" min="0" step="0.01" value={secondCash} onChange={(event) => setSecondCash(event.target.value)} disabled={!paymentReady} />
+            </>}
+            {secondMethod === 'card' && <>
+              <label htmlFor="voucher-card">Card number for remaining amount (Test: 4242 4242 4242 4242)</label>
+              <input id="voucher-card" type="text" inputMode="numeric" autoComplete="off" value={secondCard} onChange={(event) => setSecondCard(event.target.value)} disabled={!paymentReady} />
+            </>}
+          </>}
         </div>
       )}
     </div>
 
-    <button className="checkout-button" type="button" disabled={busy || Boolean(result) || !cart.length || !totalsReady || (method === 'cash' && !cash) || (method === 'card' && !card) || (method === 'voucher' && (!staff || loginBusy || !voucherCode.trim() || !studentId?.trim() || (secondMethod === 'cash' && !secondCash) || (secondMethod === 'card' && !secondCard.trim())))} onClick={submit}>
-      Process {method === 'cash' ? 'Cash' : method === 'card' ? 'Card' : 'Voucher'} Payment <span aria-hidden="true">→</span>
-    </button>
+    {voucherSelected && !pendingVoucher && !result && !currentApproval &&
+      <button className="checkout-button" type="button" disabled={!canApprove} onClick={approve}>Approve Voucher</button>}
+    {(!voucherSelected || currentApproval || pendingVoucher) && !result &&
+      <button className="checkout-button" type="button" disabled={!canSubmit} onClick={submit}>
+        {pendingVoucher ? 'Retry Voucher Payment' : voucherSelected ? 'Complete Payment' : method === 'cash' ? 'Process Cash Payment' : 'Process Card Payment'} <span aria-hidden="true">→</span>
+      </button>}
     <button className="cancel-checkout" type="button" disabled={busy || Boolean(result) || pendingVoucher || (!cash && !card && !voucherCode)} onClick={cancel}>
       Cancel Checkout
     </button>

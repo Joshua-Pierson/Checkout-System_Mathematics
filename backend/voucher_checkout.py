@@ -36,7 +36,7 @@ def money(value):
         raise VoucherCheckoutError("Amounts must be finite, nonnegative numbers.")
 
 
-def parse_request(data):
+def parse_request(data, *, approval_only=False):
     if not isinstance(data, dict):
         raise VoucherCheckoutError("Send a voucher code, student ID, and cart.")
     student_id = data.get("student_id")
@@ -45,10 +45,12 @@ def parse_request(data):
         raise VoucherCheckoutError("Enter the student ID assigned to the voucher.")
     if not isinstance(code, str) or not 12 <= len(code.strip()) <= 256:
         raise VoucherCheckoutError("Enter a valid voucher code.", 403)
-    try:
-        request_id = str(uuid.UUID(str(data.get("request_id", ""))))
-    except ValueError:
-        raise VoucherCheckoutError("A valid payment request ID is required.")
+    request_id = None
+    if not approval_only:
+        try:
+            request_id = str(uuid.UUID(str(data.get("request_id", ""))))
+        except ValueError:
+            raise VoucherCheckoutError("A valid payment request ID is required.")
     cart = data.get("cart")
     if not isinstance(cart, list) or not cart or len(cart) > 200:
         raise VoucherCheckoutError("The cart must contain 1–200 lines.")
@@ -126,16 +128,17 @@ def receipt_text(items, subtotal, tax, total, discount_info, remaining, transact
     return "\n".join(lines)
 
 
-def checkout_voucher(connection_factory, data, verify_staff):
+def checkout_voucher(connection_factory, data, verify_staff, *, approval_only=False):
     """verify_staff(staff_id, pin) -> (approved, profile); main.py passes AuthService's check."""
-    payload, request_id, request_hash, expected, second = parse_request(data)
+    payload, request_id, request_hash, expected, second = parse_request(data, approval_only=approval_only)
+    approved_amount = money(data["expected_voucher_amount"]) if "expected_voucher_amount" in data else None
     # Staff approval: no logged-in staff member, no sale. Nothing is locked or charged yet.
     staff_id = payload["staff_id"]
     pin = data.get("pin")
     pin = str(pin).strip() if pin is not None else ""
     if not staff_id or not pin:
         raise VoucherCheckoutError("A staff member must log in with their ID and PIN to approve this voucher payment.", 403, "STAFF_APPROVAL_REQUIRED")
-    approved, _profile = verify_staff(staff_id, pin)
+    approved, profile = verify_staff(staff_id, pin)
     if not approved:
         raise VoucherCheckoutError("Staff approval failed: invalid Staff ID or PIN.", 401, "STAFF_APPROVAL_REQUIRED")
     conn = connection_factory()
@@ -148,14 +151,15 @@ def checkout_voucher(connection_factory, data, verify_staff):
         voucher = cursor.fetchone()
         if not voucher or voucher["student_id"] != payload["student_id"]:
             raise VoucherCheckoutError("Voucher code or student ID is incorrect.", 403, "VOUCHER_NOT_FOUND")
-        cursor.execute("SELECT request_hash, voucher_id, response_json FROM voucher_payments WHERE request_id = %s FOR UPDATE", (request_id,))
-        previous = cursor.fetchone()
-        if previous:
-            if previous["request_hash"] != request_hash or previous["voucher_id"] != voucher["voucher_id"]:
-                raise VoucherCheckoutError("This payment request ID was already used for another payment.", 409)
-            result = json.loads(previous["response_json"])
-            conn.rollback()
-            return result
+        if not approval_only:
+            cursor.execute("SELECT request_hash, voucher_id, response_json FROM voucher_payments WHERE request_id = %s FOR UPDATE", (request_id,))
+            previous = cursor.fetchone()
+            if previous:
+                if previous["request_hash"] != request_hash or previous["voucher_id"] != voucher["voucher_id"]:
+                    raise VoucherCheckoutError("This payment request ID was already used for another payment.", 409)
+                result = json.loads(previous["response_json"])
+                conn.rollback()
+                return result
         if not voucher["active"]:
             raise VoucherCheckoutError("This financial aid voucher is inactive.", 403, "VOUCHER_INACTIVE")
 
@@ -216,8 +220,14 @@ def checkout_voucher(connection_factory, data, verify_staff):
         # Split payment: the voucher covers what it can; the rest is a second payment.
         voucher_charged = min(balance, total)
         due = total - voucher_charged
+        if not approval_only and approved_amount is not None and voucher_charged != approved_amount:
+            raise VoucherCheckoutError("The amount covered by this voucher changed. Approve the voucher again to review the new amount.", 409, "VOUCHER_AMOUNT_CHANGED")
         if voucher_charged <= 0:
             raise VoucherCheckoutError("This voucher has $0.00 left. Use cash or card checkout instead.", 402, "INSUFFICIENT_VOUCHER_BALANCE")
+        if approval_only:
+            conn.rollback()
+            return {"status": "success", "total_due": float(total), "voucher_amount": float(voucher_charged),
+                    "remaining_due": float(due), "approved_by": profile["staff_id"]}
         second_payment = None
         amount_paid, change_due, card_last4 = voucher_charged, Decimal("0.00"), None
         if due > 0:

@@ -781,14 +781,18 @@ def create_course_supply_bundle():
 
 
 @app.route("/api/checkout/voucher", methods=["POST"])
-def process_voucher_checkout():
+@app.route("/api/checkout/voucher/approve", methods=["POST"], defaults={"approval_only": True})
+def process_voucher_checkout(approval_only=False):
     try:
-        result = checkout_voucher(get_db_connection, request.get_json(silent=True), auth_manager.verify_staff_credentials)
+        result = checkout_voucher(get_db_connection, request.get_json(silent=True),
+                                  auth_manager.verify_staff_credentials, approval_only=approval_only)
         return jsonify(result), 200
     except VoucherCheckoutError as error:
         return jsonify({"status": "error", "message": str(error), "code": error.code}), error.status
     except Exception:
         app.logger.exception("Voucher checkout failed")
+        if approval_only:
+            return jsonify({"status": "error", "message": "Voucher approval could not be completed. Try again."}), 500
         return jsonify({"status": "error", "message": "Voucher payment could not be confirmed. Retry the same payment request; do not switch payment methods yet.", "code": "VOUCHER_PAYMENT_UNCONFIRMED"}), 500
 
 if __name__ == "__main__":

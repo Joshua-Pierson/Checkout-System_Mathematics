@@ -104,10 +104,18 @@ export const authorizeItemRemoval = (itemId, staffId, pin) => request('/api/cart
   method: 'DELETE', body: { item_id: Number(itemId), staff_id: staffId.trim(), pin },
 });
 
-export const checkoutVoucher = (cart, voucherCode, studentId, employeeId, requestId, expectedTotal, approval = {}, secondPayment = null) => request('/api/checkout/voucher', {
+export const approveVoucher = (cart, voucherCode, studentId, employeeId, expectedTotal, approval) => request('/api/checkout/voucher/approve', {
+  method: 'POST', body: {
+    cart: cartItems(cart), voucher_code: voucherCode.trim(), student_id: studentId.trim(),
+    employee_id: employeeId?.trim() || '', expected_total: expectedTotal, ...approval,
+  },
+});
+
+export const checkoutVoucher = (cart, voucherCode, studentId, employeeId, requestId, expectedTotal, approval = {}, secondPayment = null, expectedVoucherAmount) => request('/api/checkout/voucher', {
   method: 'POST', body: {
     cart: cartItems(cart), voucher_code: voucherCode.trim(), student_id: studentId.trim(),
     employee_id: employeeId?.trim() || '', request_id: requestId, expected_total: expectedTotal,
+    expected_voucher_amount: expectedVoucherAmount,
     ...approval, ...(secondPayment ? { second_payment: secondPayment } : {}),
   },
 });

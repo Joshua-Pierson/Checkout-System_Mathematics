@@ -159,10 +159,27 @@ class VoucherTests(unittest.TestCase):
         main.auth_manager.verify_staff_credentials = verify_staff
         try:
             client = main.app.test_client()
-            response = client.post('/api/checkout/voucher', json=self.payload)
+            self.db.execute('UPDATE financial_aid_vouchers SET balance=5')
+            self.db.commit()
+            approval_data = {key: value for key, value in self.payload.items() if key != 'request_id'}
+            denied = client.post('/api/checkout/voucher/approve', json={**approval_data, 'pin': '0000'})
+            self.assertEqual(denied.status_code, 401)
+            approval = client.post('/api/checkout/voucher/approve', json=approval_data)
+            self.assertEqual(approval.status_code, 200)
+            self.assertEqual(approval.get_json(), {
+                'status': 'success', 'voucher_amount': 5, 'remaining_due': 17, 'total_due': 22, 'approved_by': STAFF_ID,
+            })
+            self.assertEqual(self.scalar('SELECT balance FROM financial_aid_vouchers'), 5)
+            self.assertEqual(self.scalar('SELECT stock_quantity FROM inventory WHERE item_id=1007'), 10)
+            self.assertEqual(self.scalar('SELECT COUNT(*) FROM sales'), 0)
+            self.assertEqual(self.scalar('SELECT COUNT(*) FROM voucher_approvals'), 0)
+            payment = {**self.payload, 'expected_voucher_amount': 5,
+                       'second_payment': {'method': 'cash', 'cash_tendered': 20}}
+            response = client.post('/api/checkout/voucher', json=payment)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.get_json()['voucher_remaining'], 78)
-            replay = client.post('/api/checkout/voucher', json=self.payload)
+            self.assertEqual(response.get_json()['voucher_remaining'], 0)
+            self.assertEqual(response.get_json()['second_payment']['change_due'], 3)
+            replay = client.post('/api/checkout/voucher', json=payment)
             self.assertEqual(replay.get_json(), response.get_json())
             self.assertEqual(self.scalar('SELECT COUNT(*) FROM sales'), 1)
             invalid = client.post('/api/checkout/voucher', json={})
@@ -171,6 +188,17 @@ class VoucherTests(unittest.TestCase):
         finally:
             main.get_db_connection = original
             main.auth_manager.verify_staff_credentials = original_verify
+    def test_voucher_amount_change_requires_reapproval_before_charging(self):
+        approved = checkout_voucher(lambda: self.conn, self.payload, verify_staff, approval_only=True)
+        self.assertEqual(approved['remaining_due'], 0)
+        self.db.execute('UPDATE financial_aid_vouchers SET balance=5')
+        self.db.commit()
+        with self.assertRaises(VoucherCheckoutError) as caught:
+            self.pay(expected_voucher_amount=approved['voucher_amount'],
+                     second_payment={'method': 'card', 'card_number': CARD_OK})
+        self.assertEqual(caught.exception.code, 'VOUCHER_AMOUNT_CHANGED')
+        self.assertEqual(self.scalar('SELECT balance FROM financial_aid_vouchers'), 5)
+        self.assertEqual(self.scalar('SELECT COUNT(*) FROM sales'), 0)
     def test_invalid_quantities_empty_cart_and_nonfinite_amounts(self):
         for cart in [[],[{'item_id':1007,'quantity':-1}],[{'item_id':1007,'quantity':True}],[{'item_id':1007,'quantity':1.5}]]:
             with self.assertRaises(VoucherCheckoutError):self.pay(cart=cart)
