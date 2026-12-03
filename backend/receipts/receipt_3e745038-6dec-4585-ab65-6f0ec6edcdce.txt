@@ -1,0 +1,16 @@
+========================================
+        CAMPUS CHECKOUT RECEIPT
+========================================
+Transaction ID: 3e745038-6dec-4585-ab65-6f0ec6edcdce
+Date: 2026-12-03 20:52:53
+----------------------------------------
+Introduction to Algorithm x1  $85.00
+Graphing Calculator TI-84 x1  $115.00
+----------------------------------------
+Subtotal:                      $200.00
+Tax:                           $9.49
+Total Due:                     $209.49
+----------------------------------------
+Payment Method: CARD
+========================================
+          Thank you for shopping!
