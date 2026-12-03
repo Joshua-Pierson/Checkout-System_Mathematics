@@ -8,13 +8,16 @@ Covers three Sprint 2 stories:
 Saving a sale and subtracting stock happen in ONE database transaction,
 so either both happen or neither does (no half-finished sales).
 """
+from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from zoneinfo import ZoneInfo
 
 from card_payment import CardDeclined, authorize_card
 from tax_dao import EFFECTIVE_TAX_RATE_SQL
 
 CENT = Decimal("0.01")
 LOW_STOCK_DEFAULT = 5
+REPORT_TIME_ZONE = "America/Chicago"
 
 
 class SaleError(Exception):
@@ -27,6 +30,79 @@ class SaleError(Exception):
 
 def _money(value):
     return Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def insert_paid_sale(cursor, items, method, subtotal, tax, total, amount_paid,
+                     change_due=0, card_last4=None):
+    """Save the paid sale on the same transaction that updates stock and payments."""
+    cursor.execute(
+        "INSERT INTO sales (payment_method, subtotal, tax, total, amount_paid, change_due, card_last4) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (method, str(subtotal), str(tax), str(total), str(amount_paid), str(change_due), card_last4),
+    )
+    sale_id = cursor.lastrowid
+    for item in items:
+        cursor.execute(
+            "INSERT INTO sale_items (sale_id, item_id, name, unit_price, quantity, tax_rate, line_total) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (sale_id, item["item_id"], item["name"], item["price"], item["quantity"],
+             item["tax_rate"], item["line_total"]),
+        )
+    return sale_id
+
+
+def daily_sales_report(connect, day):
+    """Read a consistent summary for one campus business day."""
+    campus_zone = ZoneInfo(REPORT_TIME_ZONE)
+    start = datetime.combine(day, time.min, campus_zone).astimezone(timezone.utc)
+    end = datetime.combine(day + timedelta(days=1), time.min, campus_zone).astimezone(timezone.utc)
+    conn = connect()
+    try:
+        conn.time_zone = "+00:00"
+        cursor = conn.cursor(dictionary=True)
+        try:
+            cursor.execute(
+                """
+                WITH daily_sales AS (
+                    SELECT sale_id, total FROM sales
+                    WHERE created_at >= %s AND created_at < %s
+                ),
+                summary AS (
+                    SELECT COUNT(*) AS sale_count, COALESCE(SUM(total), 0) AS total_collected
+                    FROM daily_sales
+                ),
+                category_totals AS (
+                    SELECT COALESCE(NULLIF(TRIM(i.category), ''), 'Uncategorized') AS category,
+                           SUM(si.quantity) AS units_sold, SUM(si.line_total) AS merchandise_subtotal
+                    FROM daily_sales AS ds
+                    JOIN sale_items AS si ON si.sale_id = ds.sale_id
+                    LEFT JOIN inventory AS i ON i.item_id = si.item_id
+                    GROUP BY COALESCE(NULLIF(TRIM(i.category), ''), 'Uncategorized')
+                )
+                SELECT summary.sale_count, summary.total_collected,
+                       ct.category, ct.units_sold, ct.merchandise_subtotal
+                FROM summary LEFT JOIN category_totals AS ct ON 1 = 1
+                ORDER BY ct.category
+                """,
+                (start.replace(tzinfo=None), end.replace(tzinfo=None)),
+            )
+            rows = cursor.fetchall()
+        finally:
+            cursor.close()
+    finally:
+        conn.close()
+
+    return {
+        "date": day.isoformat(),
+        "time_zone": REPORT_TIME_ZONE,
+        "sale_count": rows[0]["sale_count"],
+        "total_collected": float(rows[0]["total_collected"]),
+        "categories": [
+            {"category": row["category"], "units_sold": int(row["units_sold"]),
+             "merchandise_subtotal": float(row["merchandise_subtotal"])}
+            for row in rows if row["category"] is not None
+        ],
+    }
 
 
 class SalesDAO:

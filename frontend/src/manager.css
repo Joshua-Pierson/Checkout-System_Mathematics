@@ -24,6 +24,14 @@ section[aria-labelledby='manager-heading'] [role='status']:not(:empty) { padding
 .manager-actions button:hover:not(:disabled) { background: #e1eed9; color: #19462d; border-color: #c0d7b7; }
 .manager-actions button[aria-pressed='true']:hover:not(:disabled) { background: var(--green-dark); color: white; }
 .manager-form-panel { padding-top: 4px; }
+.daily-sales-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.daily-sales-controls label { display: grid; gap: 5px; }
+.daily-sales-summary { display: flex; flex-wrap: wrap; gap: 12px; margin: 20px 0; }
+.daily-sales-summary div { flex: 1 1 160px; padding: 14px; background: #f3f7ef; border: 1px solid var(--border); border-radius: 8px; }
+.daily-sales-summary dd { margin: 4px 0 0; color: #17452e; font-size: 1.4rem; font-weight: 700; }
+.daily-sales-table { overflow-x: auto; }
+.daily-sales-table table { width: 100%; }
+.daily-sales-table :is(th, td):not(:first-child) { text-align: right; }
 .apparel-stock-form fieldset { max-width: 440px; display: grid; gap: 12px; }
 .apparel-stock-form label { display: grid; gap: 5px; }
 .apparel-stock-form button { justify-self: start; }

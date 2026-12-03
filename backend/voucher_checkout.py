@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from discount_service import calculate_discounts, apply_multibuy
 from apparel_variants import check_variant
 from card_payment import authorize_card, CardDeclined
+from sales_dao import insert_paid_sale
 
 
 class VoucherCheckoutError(Exception):
@@ -261,10 +262,8 @@ def checkout_voucher(connection_factory, data, verify_staff, *, approval_only=Fa
                 cursor.execute("UPDATE apparel_variants SET stock_quantity = stock_quantity - %s WHERE variant_id = %s AND stock_quantity >= %s", (item["quantity"], item["variant_id"], item["quantity"]))
                 if cursor.rowcount != 1:
                     raise VoucherCheckoutError("Apparel stock changed. Try again.", 409)
-        cursor.execute("INSERT INTO sales (payment_method, subtotal, tax, total, amount_paid, change_due, card_last4) VALUES (%s,%s,%s,%s,%s,%s,%s)", ("voucher", str(subtotal), str(tax), str(total), str(amount_paid), str(change_due), card_last4))
-        sale_id = cursor.lastrowid
-        for item in items:
-            cursor.execute("INSERT INTO sale_items (sale_id, item_id, name, unit_price, quantity, tax_rate, line_total) VALUES (%s,%s,%s,%s,%s,%s,%s)", (sale_id, item["item_id"], item["name"], item["price"], item["quantity"], item["tax_rate"], item["line_total"]))
+        sale_id = insert_paid_sale(cursor, items, "voucher", subtotal, tax, total,
+                                   amount_paid, change_due, card_last4)
         transaction_id = str(uuid.uuid4())
         stamp = datetime.now(timezone.utc).isoformat()
         result = {"status": "success", "payment_method": "voucher", "transaction_id": transaction_id,

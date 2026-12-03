@@ -16,6 +16,8 @@ def shop(monkeypatch, tmp_path):
     db.executescript('''
         CREATE TABLE inventory(item_id INTEGER PRIMARY KEY,name TEXT,unit_price NUMERIC,category TEXT,stock_quantity INTEGER,tax_rate NUMERIC);
         CREATE TABLE apparel_variants(variant_id INTEGER PRIMARY KEY,item_id INTEGER,size TEXT,color TEXT,stock_quantity INTEGER);
+        CREATE TABLE sales(sale_id INTEGER PRIMARY KEY,payment_method TEXT,subtotal NUMERIC,tax NUMERIC,total NUMERIC,amount_paid NUMERIC,change_due NUMERIC,card_last4 TEXT,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE sale_items(sale_item_id INTEGER PRIMARY KEY,sale_id INTEGER,item_id INTEGER,name TEXT,unit_price NUMERIC,quantity INTEGER,tax_rate NUMERIC,line_total NUMERIC);
         INSERT INTO inventory VALUES(2001,'University Long Sleeve Hoodie',45,'apparel',6,0);
         INSERT INTO apparel_variants VALUES(1,2001,'M','Navy',5),(2,2001,'L','Navy',1);
     ''')
@@ -39,6 +41,9 @@ def test_sale_tracks_medium_and_large_independently(shop,method):
     assert response.status_code==200,response.get_json()
     assert stocks(db)==[3,0]
     assert db.execute('SELECT stock_quantity FROM inventory').fetchone()[0]==3
+    sale = db.execute('SELECT payment_method, total, change_due FROM sales').fetchone()
+    assert tuple(sale) == (method, 135, 65 if method == 'cash' else 0)
+    assert db.execute('SELECT SUM(quantity) FROM sale_items').fetchone()[0] == 3
     receipt=response.get_json()['receipt']['receipt_text']
     assert 'Size: M | Color: Navy' in receipt and 'Size: L | Color: Navy' in receipt
 
@@ -132,3 +137,56 @@ def test_invalid_selection_or_short_payment_changes_neither_stock(shop,payload):
     assert response.status_code in (400,404)
     assert stocks(db)==[5,1]
     assert db.execute('SELECT stock_quantity FROM inventory').fetchone()[0]==6
+    assert db.execute('SELECT COUNT(*) FROM sales').fetchone()[0] == 0
+
+
+@pytest.mark.parametrize('method', ['cash', 'card'])
+def test_sale_line_write_failure_rolls_back_stock_and_sale(shop, method):
+    client, db, conn = shop
+    conn.fail_on = 'INSERT INTO sale_items'
+    response = client.post('/api/checkout/' + method, json={
+        'cart': [{'item_id': 2001, 'variant_id': 1, 'quantity': 2}],
+        'cash_tendered': 200, 'card_number': '4242424242424242',
+    })
+    assert response.status_code == 500
+    assert stocks(db) == [5, 1]
+    assert db.execute('SELECT stock_quantity FROM inventory').fetchone()[0] == 6
+    assert db.execute('SELECT COUNT(*) FROM sales').fetchone()[0] == 0
+
+
+def test_manager_report_counts_each_sale_once_and_uses_central_day(shop, monkeypatch):
+    client, db, conn = shop
+    monkeypatch.setattr(main.auth_manager, 'verify_staff_credentials', lambda staff_id, pin: (
+        (True, {'role': staff_id}) if pin == '6789' else (False, None)
+    ))
+    db.executescript("""
+        INSERT INTO sales(sale_id, payment_method, total, created_at) VALUES
+            (1, 'cash', 90, '2026-03-08 06:00:00'),
+            (2, 'voucher', 51.90, '2026-03-09 04:59:59'),
+            (3, 'card', 45, '2026-03-09 05:00:00'),
+            (4, 'card', 45, '2026-03-08 05:59:59');
+        INSERT INTO sale_items(sale_id, item_id, quantity, line_total) VALUES
+            (1, 2001, 1, 45), (1, 2001, 1, 45), (2, 2001, 1, 45), (2, 9999, 2, 10),
+            (3, 2001, 1, 45), (4, 2001, 1, 45);
+    """)
+
+    path = '/api/manager/reports/daily-sales'
+    payload = {'date': '2026-03-08', 'staff_id': 'manager', 'pin': '6789'}
+    assert client.post(path, json={}).status_code == 401
+    assert client.post(path, json={**payload, 'pin': 'bad'}).status_code == 401
+    assert client.post(path, json={**payload, 'staff_id': 'cashier'}).status_code == 403
+    assert client.post(path, json={**payload, 'date': '2026-02-30'}).status_code == 400
+    response = client.post(path, json=payload)
+    assert response.status_code == 200, response.get_json()
+    assert response.headers['Cache-Control'] == 'no-store'
+    result = response.get_json()['data']
+    assert result['sale_count'] == 2
+    assert result['total_collected'] == 141.90
+    assert {row['category']: (row['units_sold'], row['merchandise_subtotal'])
+            for row in result['categories']} == {'apparel': (3, 135), 'Uncategorized': (2, 10)}
+    assert conn.time_zone == '+00:00'
+
+    empty = client.post(path, json={**payload, 'date': '2026-03-10', 'staff_id': 'admin'})
+    assert empty.status_code == 200
+    result = empty.get_json()['data']
+    assert (result['sale_count'], result['total_collected'], result['categories']) == (0, 0, [])

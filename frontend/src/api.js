@@ -38,6 +38,9 @@ export const deleteItem = (id) => request(`/api/items/${id}`, { method: 'DELETE'
 export const updateVariantStock = (id, values) => request(`/api/manager/items/${id}/variant-stock`, {
   method: 'PUT', body: values,
 });
+export const fetchDailySalesReport = (date, staffId, pin, signal) => request('/api/manager/reports/daily-sales', {
+  method: 'POST', body: { date, staff_id: staffId, pin }, signal,
+}).then(result => result.data);
 const cartItems = aggregateCart;
 
 export const calculateCart = (cart, studentId, signal, employeeId) => request('/api/cart/calculate', { 

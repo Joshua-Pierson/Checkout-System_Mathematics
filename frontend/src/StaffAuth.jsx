@@ -35,11 +35,14 @@ export function StaffAuthProvider({ children }) {
   const saveVariantStock = (id, values) => protectedRequest(({ staffId, pin }) => api.updateVariantStock(id, {
     ...values, staff_id: staffId, pin,
   }), true);
+  const getDailySalesReport = (date, signal) => protectedRequest(
+    ({ staffId, pin }) => api.fetchDailySalesReport(date, staffId, pin, signal), true
+  );
   const approveVoucher = (cart, code, studentId, employeeId, total) => protectedRequest(
     ({ staffId, pin }) => api.approveVoucher(cart, code, studentId, employeeId, total, { staff_id: staffId, pin })
   );
   const completeVoucherPayment = (cart, code, studentId, employeeId, requestId, total, secondPayment, voucherAmount) => protectedRequest(
     ({ staffId, pin }) => api.checkoutVoucher(cart, code, studentId, employeeId, requestId, total, { staff_id: staffId, pin }, secondPayment, voucherAmount)
   );
-  return <StaffContext.Provider value={{ staff, isManager: canManage(staff), canOverride: canOverride(staff), login, logout, authorizeRemoval, savePriceChange, authorizeCatalogPriceChange, saveVariantStock, approveVoucher, completeVoucherPayment }}>{children}</StaffContext.Provider>;
+  return <StaffContext.Provider value={{ staff, isManager: canManage(staff), canOverride: canOverride(staff), login, logout, authorizeRemoval, savePriceChange, authorizeCatalogPriceChange, saveVariantStock, getDailySalesReport, approveVoucher, completeVoucherPayment }}>{children}</StaffContext.Provider>;
 }

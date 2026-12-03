@@ -1,10 +1,13 @@
 import os
+from datetime import date
+from math import isfinite
 from voucher_checkout import checkout_voucher, VoucherCheckoutError
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 import mysql.connector
 from mysql_dao import InventoryModel
 from receipt_service import generate_receipt
+from sales_dao import daily_sales_report, insert_paid_sale
 from card_payment import authorize_card, CardDeclined
 from discount_service import calculate_discounts, apply_multibuy
 from discount_dao import DiscountDAO 
@@ -227,7 +230,9 @@ def process_cash_checkout():
     employee_id = data.get("employee_id", "")
     try:
         cash_tendered = float(data["cash_tendered"])
-    except ValueError:
+        if not isfinite(cash_tendered):
+            raise ValueError
+    except (TypeError, ValueError):
         return jsonify({"status": "error", "message": "cash_tendered must be a numerical float."}), 400
 
     subtotal = 0.0
@@ -303,6 +308,8 @@ def process_cash_checkout():
 
         change_due = round(cash_tendered - total_due, 2)
 
+        insert_paid_sale(cursor, receipt_items, "cash", round(subtotal, 2), round(total_tax, 2),
+                         total_due, cash_tendered, change_due)
         receipt_data = generate_receipt(
             cart_items=receipt_items,
             subtotal=subtotal,
@@ -423,6 +430,8 @@ def process_card_checkout():
             conn.rollback()
             return jsonify({"status": "error", "message": str(error)}), 409
 
+        insert_paid_sale(cursor, receipt_items, "card", round(subtotal, 2), round(total_tax, 2),
+                         total_due, total_due, card_last4=card_last4)
         receipt_data = generate_receipt(
             cart_items=receipt_items,
             subtotal=subtotal,
@@ -457,6 +466,36 @@ def process_card_checkout():
 # ---------------------------------------------------------
 # CATALOG & MANAGER ENDPOINTS
 # ---------------------------------------------------------
+
+@app.route("/api/manager/reports/daily-sales", methods=["POST"])
+def get_daily_sales_report():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not all(
+        isinstance(data.get(field), str) and data[field].strip() for field in ("staff_id", "pin")
+    ):
+        return jsonify({"status": "error", "message": "Manager sign-in is required."}), 401
+
+    try:
+        authenticated, profile = auth_manager.verify_staff_credentials(data["staff_id"], data["pin"])
+        if not authenticated:
+            return jsonify({"status": "error", "message": "Invalid Staff ID or PIN."}), 401
+        if profile["role"].strip().lower() not in {"manager", "admin"}:
+            return jsonify({"status": "error", "message": "A manager account is required."}), 403
+
+        try:
+            day = date.fromisoformat(data.get("date"))
+            if day.isoformat() != data["date"] or day == date.max:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "message": "Choose a valid report date."}), 400
+
+        response = jsonify({"status": "success", "data": daily_sales_report(get_db_connection, day)})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except Exception:
+        app.logger.exception("Could not load daily sales report")
+        return jsonify({"status": "error", "message": "Could not load the daily sales report."}), 500
+
 
 @app.route("/api/manager/items/<int:item_id>/variant-stock", methods=["PUT"])
 def update_variant_stock(item_id):
