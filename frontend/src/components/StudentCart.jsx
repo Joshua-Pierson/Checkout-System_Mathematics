@@ -166,14 +166,45 @@ export default function StudentCart({ catalog, status, error, cart, message, dis
             const backendData = totalsReady && totals.items
               ? totals.items.find((i) => String(i.item_id) === String(item.code) && (i.variant_id ?? null) === (item.variant_id ?? null))
               : null;
-            const displayTotal = backendData ? selectionLineTotal(cart, item, Math.round(backendData.line_total * 100)) : item.priceCents * item.quantity;
+            const itemDiscountCents = backendData?.item_discount != null
+              ? Math.round(Number(backendData.item_discount) * 100)
+              : 0;
+            const lineDiscountCents = backendData?.discount != null
+              ? Math.round(Number(backendData.discount) * 100)
+              : itemDiscountCents;
+            const remainingLineCents = backendData
+              ? Math.max(0, Math.round(Number(backendData.line_total) * 100) - lineDiscountCents)
+              : item.priceCents * item.quantity - itemDiscountCents;
+            const displayTotal = selectionLineTotal(cart, item, remainingLineCents);
+            const profileDiscountCents = backendData?.profile_discount != null
+              ? Math.round(Number(backendData.profile_discount) * 100)
+              : 0;
             const bundleApplied = backendData?.bundle_applied;
+            const discountType = item.discount_type || item.sale_discount_type;
+            const discountValue = item.discount_type ? item.discount_value : item.sale_discount_value;
+            const hasItemDiscount = itemDiscountCents > 0 || (discountType && discountValue != null);
+            const adjustedUnitCents = item.quantity > 0
+              ? Math.max(0, Math.round((Math.round(Number(backendData?.line_total ?? (item.priceCents * item.quantity / 100)) * 100) - itemDiscountCents) / item.quantity))
+              : item.priceCents;
+            const discountLabelText = discountType === 'percent'
+              ? `${Number(discountValue)}% off`
+              : discountType === 'dollar'
+                ? `$${Number(discountValue).toFixed(2)} off`
+                : '';
 
             return <div className="cart-item" key={cartKey(item)}>
               <div className="cart-item-top">
                 <div>
                   <h3>{item.name}</h3>
-                  <p>#{item.code} <span>•</span> {money(item.priceCents)} each</p>
+                  <p>#{item.code}</p>
+                  <div className="cart-item-prices">
+                    <span className="cart-original-price">
+                      {hasItemDiscount ? <><span>Original</span> <del>{money(item.priceCents)} each</del></> : <>{money(item.priceCents)} each</>}
+                    </span>
+                    {hasItemDiscount && <span className="cart-adjusted-price"><span>Adjusted price</span> {money(adjustedUnitCents)} each</span>}
+                  </div>
+                  {itemDiscountCents > 0 && <p className="cart-item-discount">{item.discount_type ? 'Staff-approved adjustment' : 'Item sale'}: {discountLabelText} (-{money(itemDiscountCents)})</p>}
+                  {profileDiscountCents > 0 && totals.profile_amount != null && <p className="cart-profile-discount">{discountLabel(totals.discount_type)}: -{money(profileDiscountCents)}</p>}
                   {item.size && <p>Size: {item.size} · Color: {item.color}</p>}
                   {bundleApplied && (
                     <p style={{ color: '#245337', fontWeight: '700', marginTop: '4px' }}>
@@ -199,7 +230,21 @@ export default function StudentCart({ catalog, status, error, cart, message, dis
         <div id="cart-total" className="totals" role="status" aria-live="polite">{totalsReady ? <>
           <p><span>Subtotal</span><span>${Number(totals.subtotal).toFixed(2)}</span></p>
           {totals.multi_buy_discount > 0 && <p><span>Multi-buy Discount</span><span>-${Number(totals.multi_buy_discount).toFixed(2)}</span></p>}
-          {totals.discount > 0 && <p><span style={{color: '#245337'}}>{discountLabel(totals.discount_type)}</span><span style={{color: '#245337'}}>-${Number(totals.discount).toFixed(2)}</span></p>}
+          {totalsReady && totals.items && totals.items.filter((line) => Number(line.item_discount) > 0).map((line) => {
+            const cartLine = cart.find((entry) => String(entry.code) === String(line.item_id) && (entry.variant_id ?? null) === (line.variant_id ?? null));
+            return <p className="discount-breakdown-row" key={`item-discount-${line.item_id}-${line.variant_id ?? 'base'}`}>
+              <span>{cartLine?.discount_type ? 'Staff-approved adjustment' : 'Item sale'}: {cartLine?.name || line.name}</span>
+              <span>-${Number(line.item_discount).toFixed(2)}</span>
+            </p>;
+          })}
+          {totalsReady && totals.items && totals.items.filter((line) => Number(line.profile_discount) > 0).map((line) => {
+            const cartLine = cart.find((entry) => String(entry.code) === String(line.item_id) && (entry.variant_id ?? null) === (line.variant_id ?? null));
+            return <p className="discount-breakdown-row" key={`profile-discount-${line.item_id}-${line.variant_id ?? 'base'}`}>
+              <span>{discountLabel(totals.discount_type)}: {cartLine?.name || line.name}{totals.profile_type === 'percent' ? ` (${Number(totals.profile_value)}%)` : ` ($${Number(totals.profile_value).toFixed(2)} off)`}</span>
+              <span>-${Number(line.profile_discount).toFixed(2)}</span>
+            </p>;
+          })}
+          {totals.discount > 0 && Number(totals.profile_amount || 0) === 0 && (!totals.items || !totals.items.some((line) => Number(line.item_discount) > 0)) && <p><span style={{color: '#245337'}}>Total Discounts</span><span style={{color: '#245337'}}>-${Number(totals.discount).toFixed(2)}</span></p>}
           <p><span>Tax</span><span>${Number(totals.tax).toFixed(2)}</span></p>
           <p className="grand-total"><span>Total</span><strong>${Number(totals.total).toFixed(2)}</strong></p>
         </> : <p className="helper-text">{totals.cart === cart && totals.status === 'error' ? totals.error : 'Calculating total...'}</p>}</div>

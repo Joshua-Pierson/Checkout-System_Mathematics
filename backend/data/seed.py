@@ -26,6 +26,14 @@ def seed_database():
     conn = get_db_connection()
     cursor = conn.cursor()
 
+    cursor.execute("SHOW COLUMNS FROM inventory LIKE 'sale_discount_type'")
+    if cursor.fetchone() is None:
+        cursor.execute("ALTER TABLE inventory ADD COLUMN sale_discount_type ENUM('percent', 'dollar') NULL")
+    cursor.execute("SHOW COLUMNS FROM inventory LIKE 'sale_discount_value'")
+    if cursor.fetchone() is None:
+        cursor.execute("ALTER TABLE inventory ADD COLUMN sale_discount_value DECIMAL(10, 2) NULL")
+    conn.commit()
+
     # Verify if data already exists to prevent duplicate ingestion on container restarts
     cursor.execute("SELECT COUNT(*) FROM inventory")
     if cursor.fetchone()[0] == 0:

@@ -17,7 +17,9 @@ export function prepareProduct(product) {
       !Number.isSafeInteger(stock) || stock < 0) throw new Error(`Product ${code} has an invalid price or stock.`);
   const multiBuy = prepareMultiBuy(product.multi_buy_quantity, product.multi_buy_price, priceCents);
   return { code, name: name.trim(), priceCents, stock, multiBuy, variants: prepareVariants(product.variants, code),
-    category: String(product.category ?? '').trim() || 'Uncategorized' };
+    category: String(product.category ?? '').trim() || 'Uncategorized',
+    sale_discount_type: product.sale_discount_type || null,
+    sale_discount_value: product.sale_discount_value != null ? Number(product.sale_discount_value) : null };
 }
 
 export function prepareInventory(products) {

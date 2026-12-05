@@ -93,9 +93,28 @@ def normalize_cart(lines):
         if variant_id is not None and (type(variant_id) is not int or variant_id <= 0):
             raise ValueError("Invalid variant ID.")
         key = (item_id, variant_id)
-        groups[key] = groups.get(key, 0) + quantity
-    return [{"item_id": item_id, "variant_id": variant_id, "quantity": quantity}
-            for (item_id, variant_id), quantity in sorted(groups.items(), key=lambda pair: (pair[0][0], pair[0][1] or 0))]
+        existing = groups.get(key)
+        if existing:
+            existing["quantity"] += quantity
+        else:
+            discount_type = line.get("discount_type")
+            discount_value = line.get("discount_value")
+            staff_id = line.get("staff_id")
+            pin = line.get("pin")
+            groups[key] = {
+                "quantity": quantity,
+                "discount_type": discount_type,
+                "discount_value": discount_value,
+                "staff_id": staff_id,
+                "pin": pin,
+            }
+    return [{"item_id": item_id, "variant_id": variant_id,
+             "quantity": group["quantity"],
+             **({"discount_type": group["discount_type"]} if group["discount_type"] else {}),
+             **({"discount_value": group["discount_value"]} if group["discount_value"] is not None else {}),
+             **({"staff_id": group["staff_id"]} if group["staff_id"] else {}),
+             **({"pin": group["pin"]} if group["pin"] else {})}
+            for (item_id, variant_id), group in sorted(groups.items(), key=lambda pair: (pair[0][0], pair[0][1] or 0))]
 
 
 def consume_stock(cursor, items):

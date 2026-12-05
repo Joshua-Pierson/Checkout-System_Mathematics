@@ -1,3 +1,6 @@
+import math
+
+
 class DiscountDAO:
     def __init__(self, inventory_dao):
         self.inventory_dao = inventory_dao
@@ -101,7 +104,15 @@ class DiscountDAO:
         """UPSERTs a global discount rule."""
         if discount_type not in ('percent', 'dollar'):
             raise ValueError("discount_type must be 'percent' or 'dollar'")
-            
+        try:
+            discount_value = float(discount_value)
+        except (TypeError, ValueError):
+            raise ValueError("discount_value must be a number")
+        if not math.isfinite(discount_value) or discount_value < 0:
+            raise ValueError("discount_value cannot be negative or non-finite")
+        if discount_type == 'percent' and discount_value > 100:
+            raise ValueError("percent discount cannot exceed 100")
+
         conn = self.inventory_dao.get_connection()
         cursor = conn.cursor()
         try:

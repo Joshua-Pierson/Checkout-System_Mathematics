@@ -14,7 +14,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from discount_service import calculate_discounts, apply_multibuy
+from discount_service import calculate_discounts, apply_multibuy, apply_item_discount
 from apparel_variants import check_variant
 from card_payment import authorize_card, CardDeclined
 from sales_dao import insert_paid_sale
@@ -167,7 +167,12 @@ def checkout_voucher(connection_factory, data, verify_staff, *, approval_only=Fa
 
         ids = sorted({line["item_id"] for line in payload["cart"]})
         placeholders = ", ".join(["%s"] * len(ids))
-        cursor.execute(f"SELECT item_id, name, unit_price, category, stock_quantity, tax_rate FROM inventory WHERE item_id IN ({placeholders}) ORDER BY item_id FOR UPDATE", tuple(ids))
+        sale_columns_missing = False
+        try:
+            cursor.execute(f"SELECT item_id, name, unit_price, category, stock_quantity, tax_rate, sale_discount_type, sale_discount_value FROM inventory WHERE item_id IN ({placeholders}) ORDER BY item_id FOR UPDATE", tuple(ids))
+        except Exception:
+            cursor.execute(f"SELECT item_id, name, unit_price, category, stock_quantity, tax_rate FROM inventory WHERE item_id IN ({placeholders}) ORDER BY item_id FOR UPDATE", tuple(ids))
+            sale_columns_missing = True
         products = {row["item_id"]: row for row in cursor.fetchall()}
         quantities = defaultdict(int)
         for line in payload["cart"]:
@@ -200,11 +205,20 @@ def checkout_voucher(connection_factory, data, verify_staff, *, approval_only=Fa
             if rule and (rule["trigger"] < 2 or not 0 <= rule["price"] < rule["trigger"] * price):
                 raise VoucherCheckoutError("Invalid multi-buy configuration. Ask a manager to review it.", 409)
             line_total, applied = apply_multibuy(price, line["quantity"], rule)
+            if line.get("discount_type"):
+                line_staff_id = line.get("staff_id") or staff_id
+                line_pin = line.get("pin") or pin
+                judgment_authorized, _ = verify_staff(line_staff_id, line_pin)
+                if not judgment_authorized:
+                    raise VoucherCheckoutError("Invalid staff credentials for the judgment discount.", 401)
+            item_discount = apply_item_discount(line_total, line.get("discount_type") or (None if sale_columns_missing else product.get("sale_discount_type")), line.get("discount_value") if line.get("discount_value") is not None else (None if sale_columns_missing else product.get("sale_discount_value")))
             items.append({**line, "name": product["name"] + (f" ({variant['color']}, {variant['size']})" if variant else ""),
                           "category": product["category"], "price": price, "tax_rate": float(product["tax_rate"]),
                           "line_total": line_total, "bundle_applied": applied,
                           "bundle_trigger": rule["trigger"] if applied else None,
-                          "bundle_price": rule["price"] if applied else None})
+                          "bundle_price": rule["price"] if applied else None,
+                          "item_discount": item_discount,
+                          "discount": item_discount})
         for rule in rules.values():
             if rule["type"] not in ("percent", "dollar") or not 0 <= rule["value"] or (rule["type"] == "percent" and rule["value"] > 100):
                 raise VoucherCheckoutError("Invalid discount configuration. Ask a manager to review it.", 409)

@@ -8,7 +8,8 @@ export function aggregateCart(cart) {
     const key = JSON.stringify([id, item.variant_id ?? null]);
     const group = groups.get(key);
     if (group) group.quantity += item.quantity;
-    else groups.set(key, { item_id: id, quantity: item.quantity, ...(item.variant_id != null ? { variant_id: item.variant_id } : {}) });
+    else groups.set(key, { item_id: id, quantity: item.quantity, ...(item.variant_id != null ? { variant_id: item.variant_id } : {}),
+      ...(item.discount_type ? { discount_type: item.discount_type, discount_value: item.discount_value, staff_id: item.staff_id, pin: item.pin } : {}) });
   }
   return [...groups.values()];
 }

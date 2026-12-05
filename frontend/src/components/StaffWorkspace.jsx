@@ -4,6 +4,7 @@ import { cartKey } from '../utils/apparel.js';
 import PriceChangeForm from './manager/PriceChangeForm.jsx';
 import CashDrawerSettings from './manager/CashDrawerSettings.jsx';
 import StaffRemovalDialog from './StaffRemovalDialog.jsx';
+import StaffDiscountForm from './StaffDiscountForm.jsx';
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
@@ -77,11 +78,41 @@ export default function StaffWorkspace({ catalog, status, error, cart, dispatch,
       <section className="staff-transaction" aria-labelledby="staff-transaction-heading">
         <h2 id="staff-transaction-heading">Current student transaction</h2>
         {!cart.length && <p>The student cart is empty. Add products in Student view first.</p>}
-        <ul>{cart.map((item) => <li key={cartKey(item)}>
-          <span>{item.name}{item.size ? ` (${item.size}, ${item.color})` : ''} — quantity {item.quantity}</span>
-          <button type="button" aria-label={`Staff remove ${item.name}`} onClick={() => { setRemoval(item); setBusy(true); }}>Remove item</button>
-        </li>)}</ul>
+        <ul>{cart.map((item) => {
+          const discountType = item.discount_type || item.sale_discount_type;
+          const discountValue = item.discount_type ? item.discount_value : item.sale_discount_value;
+          const originalLineCents = item.priceCents * item.quantity;
+          const discountCents = discountType === 'percent'
+            ? Math.min(originalLineCents, Math.round(originalLineCents * Number(discountValue || 0) / 100))
+            : discountType === 'dollar'
+              ? Math.min(originalLineCents, Math.round(Number(discountValue || 0) * 100))
+              : 0;
+          const adjustedLineCents = Math.max(0, originalLineCents - discountCents);
+          const adjustedUnitCents = item.quantity ? Math.round(adjustedLineCents / item.quantity) : item.priceCents;
+          const adjustmentLabel = discountType === 'percent'
+            ? `${Number(discountValue)}% off`
+            : discountType === 'dollar'
+              ? `${dollars.format(Number(discountValue || 0))} off`
+              : '';
+          return <li key={cartKey(item)}>
+            <div className="staff-transaction-item">
+              <strong>{item.name}{item.size ? ` (${item.size}, ${item.color})` : ''}</strong>
+              <span className="staff-transaction-meta">Quantity {item.quantity}</span>
+              <div className="staff-transaction-prices">
+                {discountCents > 0
+                  ? <><span className="staff-original-price">Original <del>{dollars.format(item.priceCents / 100)} each</del></span>
+                     <span className="staff-adjusted-price">New price <strong>{dollars.format(adjustedUnitCents / 100)} each</strong></span></>
+                  : <span>{dollars.format(item.priceCents / 100)} each</span>}
+              </div>
+              {discountCents > 0 && <span className="staff-transaction-adjustment">{item.discount_type ? 'Staff-approved adjustment' : 'Item sale'}: {adjustmentLabel} — {dollars.format(discountCents / 100)} saved</span>}
+            </div>
+            <button type="button" aria-label={`Staff remove ${item.name}`} onClick={() => { setRemoval(item); setBusy(true); }}>Remove item</button>
+          </li>;
+        })}</ul>
         <button type="button" onClick={onStudent}>Open Student view</button>
+      </section>
+      <section className="manager-form-panel" aria-label="Staff-approved item adjustment">
+        <StaffDiscountForm cart={cart} dispatch={dispatch} />
       </section>
       <section className="manager-form-panel" aria-label="Staff price change">
         {status === 'error' && <p role="alert">{error}</p>}

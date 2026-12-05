@@ -10,12 +10,14 @@ import DiscountRules from './manager/DiscountRules.jsx';
 import ApparelStockForm from './manager/ApparelStockForm.jsx';
 import CashDrawerSettings from './manager/CashDrawerSettings.jsx';
 import DailySalesReport from './manager/DailySalesReport.jsx';
+import ItemSaleForm from './manager/ItemSaleForm.jsx';
 
 const actions = [
   { value: 'add', label: 'Add to Catalog' },
   { value: 'edit', label: 'Edit Catalog' },
   { value: 'apparel', label: 'Manage Apparel Stock' },
   { value: 'price', label: 'Change Item Price' },
+  { value: 'sale', label: 'Item Sale' },
   { value: 'remove', label: 'Remove From Catalog' },
   { value: 'bundles', label: 'Manage Multi-Buy Bundles' },
   { value: 'cashDrawer', label: 'Cash Drawer Settings' },
@@ -43,6 +45,13 @@ export default function ManagerCatalog({ onStudent, onSaved, onDiscountsSaved, o
   {action === 'price' ? (
     <PriceChangeForm
       key={action}
+      catalog={catalog}
+      status={status}
+      onSaved={onSaved}
+      onBusyChange={setSaving}
+    />
+  ) : action === 'sale' ? (
+    <ItemSaleForm
       catalog={catalog}
       status={status}
       onSaved={onSaved}

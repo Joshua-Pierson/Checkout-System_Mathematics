@@ -10,7 +10,7 @@ from receipt_service import generate_receipt
 from sales_dao import daily_sales_report, insert_paid_sale
 from cash_drawer import DrawerConflict, cash_drawer_status, record_drawer_cash
 from card_payment import authorize_card, CardDeclined
-from discount_service import calculate_discounts, apply_multibuy
+from discount_service import calculate_discounts, apply_multibuy, apply_item_discount, validate_item_discount
 from discount_dao import DiscountDAO 
 from course_dao import CourseDAO
 from auth_service import AuthService
@@ -34,12 +34,49 @@ def get_db_connection():
         database=os.environ.get("DB_NAME", "pos_inventory"),
     )
 
+
+def item_line_discount(req_item, db_item, line_total):
+    discount_type = req_item.get("discount_type")
+    discount_value = req_item.get("discount_value")
+    if discount_type:
+        staff_id = req_item.get("staff_id")
+        pin = req_item.get("pin")
+        if not staff_id or not pin:
+            raise ValueError("Staff authorization is required for a judgment discount.")
+        authenticated, profile = auth_manager.verify_staff_credentials(staff_id, pin)
+        if not authenticated:
+            raise ValueError("Invalid staff credentials for the judgment discount.")
+    else:
+        discount_type = db_item.get("sale_discount_type")
+        discount_value = db_item.get("sale_discount_value")
+        if discount_type is None:
+            conn = get_db_connection()
+            cursor = conn.cursor(dictionary=True)
+            try:
+                try:
+                    cursor.execute("SELECT sale_discount_type, sale_discount_value FROM inventory WHERE item_id = %s", (req_item["item_id"],))
+                    stored = cursor.fetchone()
+                    if stored:
+                        discount_type = stored.get("sale_discount_type")
+                        discount_value = stored.get("sale_discount_value")
+                except Exception:
+                    discount_type = None
+                    discount_value = None
+            finally:
+                cursor.close()
+                conn.close()
+    return apply_item_discount(line_total, discount_type, discount_value)
+
+
 @app.route("/api/inventory", methods=["GET"])
 def get_inventory():
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT item_id, name, unit_price, category, stock_quantity, tax_rate FROM inventory")
+        try:
+            cursor.execute("SELECT item_id, name, unit_price, category, stock_quantity, tax_rate, sale_discount_type, sale_discount_value FROM inventory")
+        except Exception:
+            cursor.execute("SELECT item_id, name, unit_price, category, stock_quantity, tax_rate FROM inventory")
         items = cursor.fetchall()
         cursor.execute("SELECT variant_id, item_id, size, color, stock_quantity FROM apparel_variants ORDER BY item_id, color, size")
         variants = {}
@@ -49,6 +86,7 @@ def get_inventory():
             item["variants"] = variants.get(item["item_id"], [])
             item["unit_price"] = float(item["unit_price"])
             item["tax_rate"] = float(item["tax_rate"])
+            item["sale_discount_value"] = float(item["sale_discount_value"]) if item.get("sale_discount_value") is not None else None
         return jsonify({"status": "success", "data": items})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -73,6 +111,31 @@ def get_item_variants(item_id):
     finally:
         if "cursor" in locals(): cursor.close()
         if "conn" in locals() and conn.is_connected(): conn.close()
+
+@app.route("/api/database/snapshot", methods=["GET"])
+def get_database_snapshot():
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT item_id, name, category, unit_price, stock_quantity FROM inventory ORDER BY item_id")
+        inventory = cursor.fetchall()
+        cursor.execute("SELECT log_id, staff_id, action_type, item_id, original_price, new_price, details, created_at FROM override_audit_log ORDER BY log_id DESC LIMIT 100")
+        audit = cursor.fetchall()
+        for row in inventory:
+            row["unit_price"] = float(row["unit_price"])
+        for row in audit:
+            row["original_price"] = float(row["original_price"]) if row["original_price"] is not None else None
+            row["new_price"] = float(row["new_price"]) if row["new_price"] is not None else None
+            if hasattr(row["created_at"], "isoformat"):
+                row["created_at"] = row["created_at"].isoformat(sep=" ")
+        return jsonify({"status": "success", "inventory": inventory, "audit": audit})
+    except Exception:
+        app.logger.exception("Could not read database snapshot")
+        return jsonify({"status": "error", "message": "Could not load the read-only database view."}), 500
+    finally:
+        if "cursor" in locals(): cursor.close()
+        if "conn" in locals() and conn.is_connected(): conn.close()
+
 
 @app.route("/api/categories", methods=["GET"])
 def get_categories():
@@ -110,7 +173,10 @@ def calculate_cart():
             item_id = req_item.get("item_id")
             quantity = req_item.get("quantity", 1)
             
-            cursor.execute("SELECT name, unit_price, tax_rate, category FROM inventory WHERE item_id = %s", (item_id,))
+            try:
+                cursor.execute("SELECT name, unit_price, tax_rate, category, sale_discount_type, sale_discount_value FROM inventory WHERE item_id = %s", (item_id,))
+            except Exception:
+                cursor.execute("SELECT name, unit_price, tax_rate, category FROM inventory WHERE item_id = %s", (item_id,))
             db_item = cursor.fetchone()
             if not db_item:
                 return jsonify({"status": "error", "message": f"Item {item_id} not found."}), 404
@@ -121,6 +187,7 @@ def calculate_cart():
             price = float(db_item["unit_price"])
             rule = multibuy_rules.get(item_id)
             line_tot, bundle_applied = apply_multibuy(price, quantity, rule)
+            item_discount = item_line_discount(req_item, db_item, line_tot)
 
             receipt_items.append({
                 "item_id": item_id,
@@ -135,7 +202,9 @@ def calculate_cart():
                 "bundle_applied": bundle_applied,
                 "bundle_trigger": rule["trigger"] if bundle_applied else None,
                 "bundle_price": rule["price"] if bundle_applied else None,
-                "tax_rate": float(db_item["tax_rate"])
+                "tax_rate": float(db_item["tax_rate"]),
+                "item_discount": item_discount,
+                "discount": item_discount
             })
 
         eligibility_map = discount_dao_manager.get_eligibility_map()
@@ -156,6 +225,9 @@ def calculate_cart():
             "subtotal": round(subtotal, 2),
             "discount": round(discount_total, 2),
             "discount_type": discount_info["type"],
+            "profile_amount": round(discount_info.get("profile_amount", 0.0), 2),
+            "profile_type": discount_info.get("profile_type"),
+            "profile_value": discount_info.get("profile_value"),
             "tax": round(total_tax, 2),
             "total": round(total_due, 2),
             "multi_buy_discount": round(sum(item["price"] * item["quantity"] - item["line_total"] for item in receipt_items), 2),
@@ -267,6 +339,7 @@ def process_cash_checkout():
             price = float(db_item["unit_price"])
             rule = multibuy_rules.get(item_id)
             line_tot, bundle_applied = apply_multibuy(price, quantity, rule)
+            item_discount = item_line_discount(req_item, db_item, line_tot)
 
             receipt_items.append({
                 "item_id": item_id,
@@ -281,7 +354,9 @@ def process_cash_checkout():
                 "bundle_applied": bundle_applied,
                 "bundle_trigger": rule["trigger"] if bundle_applied else None,
                 "bundle_price": rule["price"] if bundle_applied else None,
-                "tax_rate": float(db_item["tax_rate"])
+                "tax_rate": float(db_item["tax_rate"]),
+                "item_discount": item_discount,
+                "discount": item_discount
             })
 
         eligibility_map = discount_dao_manager.get_eligibility_map()
@@ -396,6 +471,7 @@ def process_card_checkout():
             price = float(db_item["unit_price"])
             rule = multibuy_rules.get(item_id)
             line_tot, bundle_applied = apply_multibuy(price, quantity, rule)
+            item_discount = item_line_discount(req_item, db_item, line_tot)
 
             receipt_items.append({
                 "item_id": item_id,
@@ -410,7 +486,9 @@ def process_card_checkout():
                 "bundle_applied": bundle_applied,
                 "bundle_trigger": rule["trigger"] if bundle_applied else None,
                 "bundle_price": rule["price"] if bundle_applied else None,
-                "tax_rate": float(db_item["tax_rate"])
+                "tax_rate": float(db_item["tax_rate"]),
+                "item_discount": item_discount,
+                "discount": item_discount
             })
 
         eligibility_map = discount_dao_manager.get_eligibility_map()
@@ -556,6 +634,93 @@ def update_variant_stock(item_id):
     except Exception:
         app.logger.exception("Could not update apparel stock")
         return jsonify({"status": "error", "message": "Could not save apparel stock."}), 500
+
+@app.route("/api/manager/items/<int:item_id>/sale", methods=["PUT"])
+def update_item_sale(item_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not all(isinstance(data.get(field), str) and data[field].strip() for field in ("staff_id", "pin")):
+        return jsonify({"status": "error", "message": "Manager sign-in is required."}), 401
+    try:
+        authenticated, profile = auth_manager.verify_staff_credentials(data["staff_id"], data["pin"])
+        if not authenticated:
+            return jsonify({"status": "error", "message": "Invalid Staff ID or PIN."}), 401
+        if profile["role"].strip().lower() not in {"manager", "admin"}:
+            return jsonify({"status": "error", "message": "A manager account is required."}), 403
+
+        discount_type = data.get("discount_type")
+        discount_value = data.get("discount_value")
+        if discount_type not in (None, "", "percent", "dollar"):
+            return jsonify({"status": "error", "message": "Choose percent or dollar, or clear the sale."}), 400
+        if discount_type:
+            conn = get_db_connection()
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute("SELECT unit_price FROM inventory WHERE item_id = %s", (item_id,))
+            item = cursor.fetchone()
+            if not item:
+                return jsonify({"status": "error", "message": f"Item {item_id} not found."}), 404
+            try:
+                validate_item_discount(discount_type, discount_value, float(item["unit_price"]))
+            except ValueError as error:
+                cursor.close()
+                conn.close()
+                return jsonify({"status": "error", "message": str(error)}), 400
+            cursor.close()
+            conn.close()
+        else:
+            discount_type = None
+            discount_value = None
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE inventory SET sale_discount_type=%s, sale_discount_value=%s WHERE item_id=%s", (discount_type, discount_value, item_id))
+        conn.commit()
+        if cursor.rowcount != 1:
+            return jsonify({"status": "error", "message": f"Item {item_id} not found."}), 404
+        return jsonify({"status": "success", "discount_type": discount_type, "discount_value": discount_value}), 200
+    except Exception:
+        app.logger.exception("Could not update item sale")
+        return jsonify({"status": "error", "message": "Could not save the item sale."}), 500
+    finally:
+        if "cursor" in locals(): cursor.close()
+        if "conn" in locals() and conn.is_connected(): conn.close()
+
+
+@app.route("/api/cart/override/discount", methods=["POST"])
+def authorize_discount_override():
+    data = request.get_json(silent=True)
+    required = ("staff_id", "pin", "item_id", "discount_type", "discount_value", "reason")
+    if not isinstance(data, dict) or not all(field in data for field in required):
+        return jsonify({"status": "error", "message": "Missing discount override fields."}), 400
+    try:
+        authenticated, profile = auth_manager.verify_staff_credentials(data["staff_id"], data["pin"])
+        if not authenticated:
+            return jsonify({"status": "error", "message": "Invalid Staff ID or PIN."}), 401
+        discount_type = data["discount_type"]
+        discount_value = float(data["discount_value"])
+        quantity = data.get("quantity", 1)
+        if type(quantity) is not int or quantity < 1:
+            raise ValueError("Quantity must be a positive whole number.")
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT unit_price FROM inventory WHERE item_id = %s", (data["item_id"],))
+        item = cursor.fetchone()
+        cursor.close()
+        conn.close()
+        if not item:
+            raise ValueError("Item not found.")
+        line_total = round(float(item["unit_price"]) * quantity, 2)
+        validate_item_discount(discount_type, discount_value, line_total)
+        if not str(data["reason"]).strip():
+            raise ValueError("A reason must be provided.")
+        audit_dao_manager.log_discount_override(profile["staff_id"], data["item_id"], discount_type, discount_value, data["reason"])
+        return jsonify({"status": "success", "discount_type": discount_type, "discount_value": discount_value,
+                        "authorized_by": profile["name"]}), 200
+    except ValueError as error:
+        return jsonify({"status": "error", "message": str(error)}), 400
+    except Exception:
+        app.logger.exception("Could not authorize discount override")
+        return jsonify({"status": "error", "message": "Could not authorize the discount."}), 500
+
 
 @app.route("/api/items", methods=["POST"])
 def create_item():

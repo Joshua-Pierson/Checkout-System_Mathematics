@@ -24,6 +24,10 @@ async function request(path, { signal, method = 'GET', body } = {}) {
   return result;
 }
 
+export async function fetchDatabaseSnapshot(signal) {
+  return request('/api/database/snapshot', { signal });
+}
+
 export async function fetchInventory(signal) {
   return (await request('/api/inventory', { signal })).data;
 }
@@ -104,6 +108,14 @@ export async function validateCourseBundle(courseCode, signal) {
   }
   return result;
 }
+
+export const authorizeDiscountOverride = (data) => request('/api/cart/override/discount', {
+  method: 'POST', body: data,
+});
+
+export const updateItemSale = (id, data) => request(`/api/manager/items/${id}/sale`, {
+  method: 'PUT', body: data,
+});
 
 export const authorizePriceChange = (data) => request('/api/cart/override/price', {
   method: 'PUT', body: data,

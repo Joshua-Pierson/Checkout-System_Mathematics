@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS inventory (
     stock_quantity INT DEFAULT 0,
     tax_rate DECIMAL(5, 4) NOT NULL,
     tax_exempt BOOLEAN NOT NULL DEFAULT FALSE,  -- TRUE = this item is never taxed
+    sale_discount_type ENUM('percent', 'dollar') NULL,
+    sale_discount_value DECIMAL(10, 2) NULL,
     last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 

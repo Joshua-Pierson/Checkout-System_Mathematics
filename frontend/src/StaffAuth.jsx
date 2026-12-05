@@ -28,6 +28,14 @@ export function StaffAuthProvider({ children }) {
     catch (error) { if (error.status === 401) logout(); throw error; }
   }
   const authorizeRemoval = (id) => protectedRequest(({ staffId, pin }) => api.authorizeItemRemoval(id, staffId, pin));
+  const authorizeDiscountOverride = (values) => protectedRequest(async ({ staffId, pin }) => ({
+    ...(await api.authorizeDiscountOverride({ ...values, staff_id: staffId, pin })),
+    staff_id: staffId,
+    pin,
+  }));
+  const saveItemSale = (itemId, values) => protectedRequest(({ staffId, pin }) => api.updateItemSale(itemId, {
+    ...values, staff_id: staffId, pin,
+  }), true);
   const authorizeCatalogPriceChange = (values) => protectedRequest(({ staffId, pin }) => api.authorizePriceChange({
     ...values, staff_id: staffId, pin,
   }), true);
@@ -48,5 +56,5 @@ export function StaffAuthProvider({ children }) {
   const completeVoucherPayment = (cart, code, studentId, employeeId, requestId, total, secondPayment, voucherAmount) => protectedRequest(
     ({ staffId, pin }) => api.checkoutVoucher(cart, code, studentId, employeeId, requestId, total, { staff_id: staffId, pin }, secondPayment, voucherAmount)
   );
-  return <StaffContext.Provider value={{ staff, isManager: canManage(staff), canOverride: canOverride(staff), login, logout, authorizeRemoval, savePriceChange, authorizeCatalogPriceChange, saveVariantStock, getDailySalesReport, getCashDrawer, saveCashDrawer, approveVoucher, completeVoucherPayment }}>{children}</StaffContext.Provider>;
+  return <StaffContext.Provider value={{ staff, isManager: canManage(staff), canOverride: canOverride(staff), login, logout, authorizeRemoval, authorizeDiscountOverride, saveItemSale, savePriceChange, authorizeCatalogPriceChange, saveVariantStock, getDailySalesReport, getCashDrawer, saveCashDrawer, approveVoucher, completeVoucherPayment }}>{children}</StaffContext.Provider>;
 }

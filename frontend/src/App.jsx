@@ -8,6 +8,7 @@ import { addToCart, prepareInventory } from './utils/cart.js';
 import { addCourseToCart } from './utils/courseCart.js';
 import StudentCart from './components/StudentCart.jsx';
 import ManagerCatalog from './components/ManagerCatalog.jsx';
+import DatabaseViewer from './components/DatabaseViewer.jsx';
 import './manager.css';
 
 function transactionReducer(state, action) {
@@ -20,6 +21,12 @@ function transactionReducer(state, action) {
     case 'decrease': return { cart: state.cart.map((item) => cartKey(item) === action.key
       ? { ...item, quantity: Math.max(1, item.quantity - 1) } : item), message: 'Quantity updated.' };
     case 'remove': return { cart: state.cart.filter((item) => cartKey(item) !== action.key), message: 'Item removed from the cart.' };
+    case 'set-discount': return { cart: state.cart.map((item) => cartKey(item) === action.key
+      ? { ...item, discount_type: action.discount_type, discount_value: action.discount_value, staff_id: action.staff_id, pin: action.pin }
+      : item), message: 'Staff-approved adjustment applied to the cart line.' };
+    case 'clear-discount': return { cart: state.cart.map((item) => cartKey(item) === action.key
+      ? { ...item, discount_type: null, discount_value: null, staff_id: null, pin: null }
+      : item), message: 'Staff-approved adjustment cleared.' };
     case 'cancel': return { cart: [], message: 'Transaction canceled. Ready for the next customer.' };
     default: return state;
   }
@@ -54,6 +61,7 @@ export default function App() {
         <button type="button" aria-pressed={view === 'student'} onClick={() => setView('student')}>Student</button>
         <button type="button" aria-pressed={view === 'staff'} onClick={() => setView('staff')}>Staff</button>
         <button type="button" aria-pressed={view === 'manager'} onClick={() => setView('manager')}>Manager</button>
+        <button type="button" aria-pressed={view === 'database'} onClick={() => setView('database')}>Database</button>
       </nav>
     </header>
     {staff && <div className="staff-session-bar" role="status">
@@ -70,6 +78,7 @@ export default function App() {
           onSaved={() => { dispatch({ type: 'cancel' }); setInventoryVersion((version) => version + 1); }}
           onStudent={() => setView('student')} /> : <StaffLogin key="staff-login" portal="staff" />}
       </section>}
+      {view === 'database' && <DatabaseViewer />}
       {view === 'manager' && <section aria-label="Manager access">
         {isManager ? <ManagerCatalog onDiscountsSaved={() => setPricingVersion((version) => version + 1)} {...inventory}
           onSaved={() => { dispatch({ type: 'cancel' }); setInventoryVersion((version) => version + 1); }}
