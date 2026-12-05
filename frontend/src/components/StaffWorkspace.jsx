@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { useStaffAuth } from '../StaffAuth.jsx';
 import { cartKey } from '../utils/apparel.js';
 import PriceChangeForm from './manager/PriceChangeForm.jsx';
+import CashDrawerSettings from './manager/CashDrawerSettings.jsx';
 import StaffRemovalDialog from './StaffRemovalDialog.jsx';
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -12,6 +13,7 @@ export default function StaffWorkspace({ catalog, status, error, cart, dispatch,
   const [removal, setRemoval] = useState(null);
   const [drawer, setDrawer] = useState(null);
   const [drawerError, setDrawerError] = useState('');
+  const [editingDrawer, setEditingDrawer] = useState(false);
   const loadDrawer = useEffectEvent(signal => getCashDrawer(signal));
 
   useEffect(() => {
@@ -22,7 +24,7 @@ export default function StaffWorkspace({ catalog, status, error, cart, dispatch,
       try {
         const latest = await loadDrawer(controller.signal);
         if (controller.signal.aborted) return;
-        setDrawer(latest);
+        setDrawer(current => current && current.version > latest.version ? current : latest);
         setDrawerError('');
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -43,14 +45,34 @@ export default function StaffWorkspace({ catalog, status, error, cart, dispatch,
     <p className="eyebrow">STAFF WORKSPACE</p>
     <h1 id="staff-heading">Staff tools</h1>
     <p>Approve price changes with a reason and remove items from the current student transaction. Each action is checked and recorded by the backend.</p>
-    {drawerError && <p role="status">Drawer status could not be refreshed. {drawerError}</p>}
-    {drawer?.balance_cents === null && <p role="status">Ask a manager to enter the counted cash to start tracking the drawer.</p>}
-    {drawer?.low_change && (
-      <p className="cash-drawer-warning" role="alert">
-        <strong>Cash drawer is low on change.</strong>{' '}
-        {dollars.format(drawer.balance_cents / 100)} recorded. Minimum {dollars.format(drawer.threshold_cents / 100)}.
-      </p>
-    )}
+    <section className="staff-cash-drawer" aria-labelledby="staff-cash-drawer-heading">
+      <h2 id="staff-cash-drawer-heading">Cash Drawer</h2>
+      {drawer ? (
+        <dl className="staff-cash-drawer-amounts">
+          <div>
+            <dt>Recorded drawer balance</dt>
+            <dd>{drawer.balance_cents === null ? 'Count needed' : dollars.format(drawer.balance_cents / 100)}</dd>
+          </div>
+          <div>
+            <dt>Low-change minimum</dt>
+            <dd>{dollars.format(drawer.threshold_cents / 100)}</dd>
+          </div>
+        </dl>
+      ) : !drawerError && <p role="status">Loading cash drawer…</p>}
+      {drawerError && <p role="status">Drawer status could not be refreshed. {drawerError}</p>}
+      {drawer?.balance_cents === null && <p>Enter a cash count in drawer settings to start tracking.</p>}
+      {drawer?.low_change && <p className="cash-drawer-warning" role="alert"><strong>Cash drawer is low on change.</strong></p>}
+      <button className="staff-cash-drawer-edit" type="button" aria-expanded={editingDrawer}
+        aria-controls="staff-cash-drawer-settings" onClick={() => setEditingDrawer(value => !value)}>
+        {editingDrawer ? 'Close drawer settings' : 'Edit drawer settings'}
+      </button>
+      <div id="staff-cash-drawer-settings" hidden={!editingDrawer}>
+        {editingDrawer && <CashDrawerSettings embedded onSaved={latest => {
+          setDrawer(current => current && current.version > latest.version ? current : latest);
+          setDrawerError('');
+        }} />}
+      </div>
+    </section>
     <fieldset className="staff-tools-fieldset" disabled={busy}>
       <section className="staff-transaction" aria-labelledby="staff-transaction-heading">
         <h2 id="staff-transaction-heading">Current student transaction</h2>

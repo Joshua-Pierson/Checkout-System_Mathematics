@@ -40,7 +40,7 @@ export function StaffAuthProvider({ children }) {
   );
   const getCashDrawer = (signal) => protectedRequest(({ staffId, pin }) => api.fetchCashDrawer(staffId, pin, signal));
   const saveCashDrawer = (settings) => protectedRequest(
-    ({ staffId, pin }) => api.updateCashDrawer(staffId, pin, settings), true
+    ({ staffId, pin }) => api.updateCashDrawer(staffId, pin, settings)
   );
   const approveVoucher = (cart, code, studentId, employeeId, total) => protectedRequest(
     ({ staffId, pin }) => api.approveVoucher(cart, code, studentId, employeeId, total, { staff_id: staffId, pin })

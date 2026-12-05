@@ -483,10 +483,8 @@ def staff_cash_drawer():
             return jsonify({"status": "error", "message": "Invalid Staff ID or PIN."}), 401
         role = profile["role"].strip().lower()
         saving = request.method == "PUT"
-        allowed = {"manager", "admin"} if saving else {"manager", "admin", "cashier", "staff"}
-        if role not in allowed:
-            message = "A manager account is required." if saving else "A staff account is required."
-            return jsonify({"status": "error", "message": message}), 403
+        if role not in {"manager", "admin", "cashier", "staff"}:
+            return jsonify({"status": "error", "message": "A staff account is required."}), 403
 
         drawer = cash_drawer_status(get_db_connection, data if saving else None)
         response = jsonify({"status": "success", "data": drawer})

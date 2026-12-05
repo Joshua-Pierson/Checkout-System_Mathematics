@@ -35,7 +35,7 @@ def shop(monkeypatch, tmp_path):
 def stocks(db):
     return [row[0] for row in db.execute('SELECT stock_quantity FROM apparel_variants ORDER BY variant_id')]
 
-def test_drawer_warning_manager_count_and_cash_checkout(shop, monkeypatch):
+def test_drawer_warning_staff_settings_and_cash_checkout(shop, monkeypatch):
     client, _, conn = shop
     monkeypatch.setattr(main.auth_manager, 'verify_staff_credentials', lambda staff_id, pin: (
         (True, {'role': staff_id}) if pin == '6789' else (False, None)
@@ -49,14 +49,16 @@ def test_drawer_warning_manager_count_and_cash_checkout(shop, monkeypatch):
         assert response.status_code == 200
         return response.get_json()['data']
 
-    def save(**values):
-        return client.put(path, json={**manager, 'threshold': '25.00', **values})
+    def save(credentials=staff, **values):
+        return client.put(path, json={**credentials, 'threshold': '25.00', **values})
 
     assert client.post(path, json={}).status_code == 401
-    assert client.put(path, json=staff).status_code == 403
+    assert client.put(path, json={}).status_code == 401
+    assert save({**staff, 'pin': 'invalid'}, expected_version=0).status_code == 401
+    assert save({**staff, 'staff_id': 'student'}, expected_version=0).status_code == 403
     assert status() == {'balance_cents': None, 'threshold_cents': 2500, 'version': 0, 'low_change': False}
     assert save(expected_version=0, threshold='25.001').status_code == 400
-    assert save(expected_version=0, counted_cash='25.00').status_code == 200
+    assert save(manager, expected_version=0, counted_cash='25.00').status_code == 200
     assert status()['low_change'] is False
     assert save(expected_version=1, counted_cash='12.50').status_code == 200
     assert status()['low_change'] is True
@@ -70,7 +72,7 @@ def test_drawer_warning_manager_count_and_cash_checkout(shop, monkeypatch):
     assert status()['balance_cents'] == 5750
     assert status()['low_change'] is False
     assert save(expected_version=2, counted_cash='25.00').status_code == 409
-    assert save(expected_version=3, threshold='60.00').status_code == 200
+    assert save({**staff, 'staff_id': 'staff'}, expected_version=3, threshold='60.00').status_code == 200
     assert status()['balance_cents'] == 5750
     assert status()['low_change'] is True
 

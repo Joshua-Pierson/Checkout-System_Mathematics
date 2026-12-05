@@ -3,7 +3,7 @@ import { useStaffAuth } from '../../StaffAuth.jsx';
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
-export default function CashDrawerSettings() {
+export default function CashDrawerSettings({ embedded = false, onSaved }) {
   const { staff, getCashDrawer, saveCashDrawer } = useStaffAuth();
   const [drawer, setDrawer] = useState(null);
   const [threshold, setThreshold] = useState('');
@@ -40,6 +40,7 @@ export default function CashDrawerSettings() {
       setThreshold((latest.threshold_cents / 100).toFixed(2));
       setCountedCash('');
       setMessage('Cash drawer settings saved.');
+      onSaved?.(latest);
     } catch (error) {
       setError(error.message);
     } finally {
@@ -49,13 +50,14 @@ export default function CashDrawerSettings() {
 
   return (
     <section className="cash-drawer-settings" aria-labelledby="cash-drawer-heading">
-      <h2 id="cash-drawer-heading">Cash Drawer Settings</h2>
+      {embedded ? <h3 id="cash-drawer-heading">Cash Drawer Settings</h3>
+        : <h2 id="cash-drawer-heading">Cash Drawer Settings</h2>}
       {!drawer && !error && <p role="status">Loading cash drawer settings…</p>}
       {drawer && (
         <form onSubmit={save}>
-          <p>{drawer.balance_cents === null
+          {!embedded && <p>{drawer.balance_cents === null
             ? 'Count the cash in the drawer and enter the amount to start tracking.'
-            : `Recorded drawer balance: ${dollars.format(drawer.balance_cents / 100)}`}</p>
+            : `Recorded drawer balance: ${dollars.format(drawer.balance_cents / 100)}`}</p>}
           <fieldset disabled={saving}>
             <label>
               Low change threshold ($)

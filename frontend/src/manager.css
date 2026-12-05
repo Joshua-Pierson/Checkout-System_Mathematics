@@ -39,6 +39,13 @@ section[aria-labelledby='manager-heading'] [role='status']:not(:empty) { padding
 .cash-drawer-settings label { display: grid; gap: 5px; }
 .cash-drawer-settings button { justify-self: start; }
 .cash-drawer-warning { background: #fff4df; color: #713e15; border: 1px solid #ebcb98; border-radius: 8px; padding: 12px 15px; }
+.staff-cash-drawer { margin-bottom: 24px; padding: 20px; background: #fff; border: 1px solid #d8e6d7; border-radius: 14px; }
+.staff-cash-drawer-amounts { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 0; }
+.staff-cash-drawer-amounts div { flex: 1 1 185px; padding: 12px; background: #f3f7ef; border-radius: 8px; }
+.staff-cash-drawer-amounts dt { font-size: 0.875rem; }
+.staff-cash-drawer-amounts dd { margin: 4px 0 0; color: #17452e; font-size: 1.25rem; font-weight: 700; }
+.staff-cash-drawer-edit { margin-top: 12px; }
+.staff-cash-drawer .cash-drawer-settings { margin-top: 16px; }
 .manager-student-return { margin-top: 28px; background: white; color: var(--green); border-color: #ccdcca; font-size: 12px; }
 @media (max-width: 600px) { .manager-actions { flex-direction: column; } .manager-actions button { text-align: left; } }
 
