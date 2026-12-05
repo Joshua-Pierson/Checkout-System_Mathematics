@@ -8,6 +8,7 @@ import mysql.connector
 from mysql_dao import InventoryModel
 from receipt_service import generate_receipt
 from sales_dao import daily_sales_report, insert_paid_sale
+from cash_drawer import DrawerConflict, cash_drawer_status, record_drawer_cash
 from card_payment import authorize_card, CardDeclined
 from discount_service import calculate_discounts, apply_multibuy
 from discount_dao import DiscountDAO 
@@ -310,6 +311,7 @@ def process_cash_checkout():
 
         insert_paid_sale(cursor, receipt_items, "cash", round(subtotal, 2), round(total_tax, 2),
                          total_due, cash_tendered, change_due)
+        record_drawer_cash(cursor, total_due)
         receipt_data = generate_receipt(
             cart_items=receipt_items,
             subtotal=subtotal,
@@ -466,6 +468,38 @@ def process_card_checkout():
 # ---------------------------------------------------------
 # CATALOG & MANAGER ENDPOINTS
 # ---------------------------------------------------------
+
+@app.route("/api/staff/cash-drawer", methods=["POST", "PUT"])
+def staff_cash_drawer():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not all(
+        isinstance(data.get(field), str) and data[field].strip() for field in ("staff_id", "pin")
+    ):
+        return jsonify({"status": "error", "message": "Staff sign-in is required."}), 401
+
+    try:
+        authenticated, profile = auth_manager.verify_staff_credentials(data["staff_id"], data["pin"])
+        if not authenticated:
+            return jsonify({"status": "error", "message": "Invalid Staff ID or PIN."}), 401
+        role = profile["role"].strip().lower()
+        saving = request.method == "PUT"
+        allowed = {"manager", "admin"} if saving else {"manager", "admin", "cashier", "staff"}
+        if role not in allowed:
+            message = "A manager account is required." if saving else "A staff account is required."
+            return jsonify({"status": "error", "message": message}), 403
+
+        drawer = cash_drawer_status(get_db_connection, data if saving else None)
+        response = jsonify({"status": "success", "data": drawer})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except DrawerConflict as error:
+        return jsonify({"status": "error", "message": str(error)}), 409
+    except ValueError as error:
+        return jsonify({"status": "error", "message": str(error)}), 400
+    except Exception:
+        app.logger.exception("Could not access cash drawer")
+        return jsonify({"status": "error", "message": "Could not access cash drawer settings."}), 500
+
 
 @app.route("/api/manager/reports/daily-sales", methods=["POST"])
 def get_daily_sales_report():

@@ -18,6 +18,8 @@ def shop(monkeypatch, tmp_path):
         CREATE TABLE apparel_variants(variant_id INTEGER PRIMARY KEY,item_id INTEGER,size TEXT,color TEXT,stock_quantity INTEGER);
         CREATE TABLE sales(sale_id INTEGER PRIMARY KEY,payment_method TEXT,subtotal NUMERIC,tax NUMERIC,total NUMERIC,amount_paid NUMERIC,change_due NUMERIC,card_last4 TEXT,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE sale_items(sale_item_id INTEGER PRIMARY KEY,sale_id INTEGER,item_id INTEGER,name TEXT,unit_price NUMERIC,quantity INTEGER,tax_rate NUMERIC,line_total NUMERIC);
+        CREATE TABLE cash_drawer(drawer_id INTEGER PRIMARY KEY,balance_cents INTEGER,threshold_cents INTEGER,version INTEGER);
+        INSERT INTO cash_drawer VALUES(1,NULL,2500,0);
         INSERT INTO inventory VALUES(2001,'University Long Sleeve Hoodie',45,'apparel',6,0);
         INSERT INTO apparel_variants VALUES(1,2001,'M','Navy',5),(2,2001,'L','Navy',1);
     ''')
@@ -32,6 +34,45 @@ def shop(monkeypatch, tmp_path):
 
 def stocks(db):
     return [row[0] for row in db.execute('SELECT stock_quantity FROM apparel_variants ORDER BY variant_id')]
+
+def test_drawer_warning_manager_count_and_cash_checkout(shop, monkeypatch):
+    client, _, conn = shop
+    monkeypatch.setattr(main.auth_manager, 'verify_staff_credentials', lambda staff_id, pin: (
+        (True, {'role': staff_id}) if pin == '6789' else (False, None)
+    ))
+    path = '/api/staff/cash-drawer'
+    staff = {'staff_id': 'cashier', 'pin': '6789'}
+    manager = {**staff, 'staff_id': 'manager'}
+
+    def status():
+        response = client.post(path, json=staff)
+        assert response.status_code == 200
+        return response.get_json()['data']
+
+    def save(**values):
+        return client.put(path, json={**manager, 'threshold': '25.00', **values})
+
+    assert client.post(path, json={}).status_code == 401
+    assert client.put(path, json=staff).status_code == 403
+    assert status() == {'balance_cents': None, 'threshold_cents': 2500, 'version': 0, 'low_change': False}
+    assert save(expected_version=0, threshold='25.001').status_code == 400
+    assert save(expected_version=0, counted_cash='25.00').status_code == 200
+    assert status()['low_change'] is False
+    assert save(expected_version=1, counted_cash='12.50').status_code == 200
+    assert status()['low_change'] is True
+    cash_sale = {'cart': [{'item_id': 2001, 'variant_id': 1, 'quantity': 1}], 'cash_tendered': 50}
+    conn.fail_on = 'UPDATE cash_drawer'
+    assert client.post('/api/checkout/cash', json=cash_sale).status_code == 500
+    assert status()['balance_cents'] == 1250
+    assert stocks(conn.db) == [5, 1]
+    conn.fail_on = None
+    assert client.post('/api/checkout/cash', json=cash_sale).status_code == 200
+    assert status()['balance_cents'] == 5750
+    assert status()['low_change'] is False
+    assert save(expected_version=2, counted_cash='25.00').status_code == 409
+    assert save(expected_version=3, threshold='60.00').status_code == 200
+    assert status()['balance_cents'] == 5750
+    assert status()['low_change'] is True
 
 @pytest.mark.parametrize('method',['cash','card'])
 def test_sale_tracks_medium_and_large_independently(shop,method):

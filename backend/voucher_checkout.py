@@ -18,6 +18,7 @@ from discount_service import calculate_discounts, apply_multibuy
 from apparel_variants import check_variant
 from card_payment import authorize_card, CardDeclined
 from sales_dao import insert_paid_sale
+from cash_drawer import record_drawer_cash
 
 
 class VoucherCheckoutError(Exception):
@@ -264,6 +265,8 @@ def checkout_voucher(connection_factory, data, verify_staff, *, approval_only=Fa
                     raise VoucherCheckoutError("Apparel stock changed. Try again.", 409)
         sale_id = insert_paid_sale(cursor, items, "voucher", subtotal, tax, total,
                                    amount_paid, change_due, card_last4)
+        if second_payment and second_payment["method"] == "cash":
+            record_drawer_cash(cursor, due)
         transaction_id = str(uuid.uuid4())
         stamp = datetime.now(timezone.utc).isoformat()
         result = {"status": "success", "payment_method": "voucher", "transaction_id": transaction_id,

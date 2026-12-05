@@ -41,6 +41,12 @@ export const updateVariantStock = (id, values) => request(`/api/manager/items/${
 export const fetchDailySalesReport = (date, staffId, pin, signal) => request('/api/manager/reports/daily-sales', {
   method: 'POST', body: { date, staff_id: staffId, pin }, signal,
 }).then(result => result.data);
+export const fetchCashDrawer = (staffId, pin, signal) => request('/api/staff/cash-drawer', {
+  method: 'POST', body: { staff_id: staffId, pin }, signal,
+}).then(result => result.data);
+export const updateCashDrawer = (staffId, pin, settings) => request('/api/staff/cash-drawer', {
+  method: 'PUT', body: { ...settings, staff_id: staffId, pin },
+}).then(result => result.data);
 const cartItems = aggregateCart;
 
 export const calculateCart = (cart, studentId, signal, employeeId) => request('/api/cart/calculate', { 

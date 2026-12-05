@@ -1,6 +1,18 @@
 CREATE DATABASE IF NOT EXISTS pos_inventory;
 USE pos_inventory;
 
+-- The balance starts unknown until a manager counts the drawer.
+CREATE TABLE IF NOT EXISTS cash_drawer (
+    drawer_id TINYINT PRIMARY KEY,
+    balance_cents BIGINT,
+    threshold_cents BIGINT NOT NULL,
+    version BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB;
+
+INSERT INTO cash_drawer (drawer_id, threshold_cents)
+VALUES (1, 2500)
+ON DUPLICATE KEY UPDATE drawer_id = 1;
+
 CREATE TABLE IF NOT EXISTS inventory (
     item_id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(255) NOT NULL,

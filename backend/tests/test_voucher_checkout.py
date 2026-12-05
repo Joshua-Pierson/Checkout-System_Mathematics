@@ -66,6 +66,8 @@ class VoucherTests(unittest.TestCase):
         CREATE TABLE sales(sale_id INTEGER PRIMARY KEY,payment_method TEXT,subtotal NUMERIC,tax NUMERIC,total NUMERIC,amount_paid NUMERIC,change_due NUMERIC,card_last4 TEXT);
         CREATE TABLE sale_items(sale_item_id INTEGER PRIMARY KEY,sale_id INTEGER,item_id INTEGER,name TEXT,unit_price NUMERIC,quantity INTEGER,tax_rate NUMERIC,line_total NUMERIC);
         CREATE TABLE voucher_approvals(approval_id INTEGER PRIMARY KEY,transaction_id TEXT UNIQUE,voucher_id INTEGER,staff_id TEXT,voucher_amount NUMERIC);
+        CREATE TABLE cash_drawer(drawer_id INTEGER PRIMARY KEY,balance_cents INTEGER,threshold_cents INTEGER,version INTEGER);
+        INSERT INTO cash_drawer VALUES(1,1250,2500,0);
         ''')
         self.db.execute('INSERT INTO financial_aid_vouchers VALUES (1,?,?,?,?,1)', (hashlib.sha256(CODE.encode()).hexdigest(), '10001', 'Test Student', '100.00'))
         self.db.execute("INSERT INTO inventory VALUES (1007,'Sketchpad',10,'art supplies',10,0.1)")
@@ -208,7 +210,8 @@ class VoucherTests(unittest.TestCase):
     # ---- Split payment: whatever the voucher does not cover is a second payment ----
     def test_split_with_cash_collects_the_rest_and_gives_change(self):
         self.db.execute('UPDATE financial_aid_vouchers SET balance=5');self.db.commit()
-        result=self.pay(second_payment={'method':'cash','cash_tendered':20})
+        second_payment = {'method': 'cash', 'cash_tendered': 20}
+        result=self.pay(second_payment=second_payment)
         self.assertEqual(result['voucher_charged'],5)
         self.assertEqual(result['voucher_remaining'],0)
         self.assertEqual(result['second_payment'],{'method':'cash','amount':17.0,'cash_tendered':20.0,'change_due':3.0})
@@ -217,12 +220,15 @@ class VoucherTests(unittest.TestCase):
         self.assertEqual(self.scalar('SELECT change_due FROM sales'),3)
         self.assertEqual(self.scalar('SELECT amount FROM voucher_payments'),5)
         self.assertIn('Cash paid: $17.00',result['receipt']['receipt_text'])
+        self.assertEqual(self.pay(second_payment=second_payment), result)
+        self.assertEqual(self.scalar('SELECT balance_cents FROM cash_drawer'), 2950)
     def test_split_with_card_collects_the_rest_without_storing_the_number(self):
         self.db.execute('UPDATE financial_aid_vouchers SET balance=5');self.db.commit()
         result=self.pay(second_payment={'method':'card','card_number':CARD_OK})
         self.assertEqual(result['second_payment'],{'method':'card','amount':17.0,'card_last4':'4242'})
         self.assertEqual(self.scalar('SELECT card_last4 FROM sales'),'4242')
         self.assertEqual(self.scalar('SELECT balance FROM financial_aid_vouchers'),0)
+        self.assertEqual(self.scalar('SELECT balance_cents FROM cash_drawer'), 1250)
         self.assertNotIn(CARD_OK,self.scalar('SELECT response_json FROM voucher_payments'))
     def test_declined_card_or_short_cash_charges_nothing(self):
         self.db.execute('UPDATE financial_aid_vouchers SET balance=5');self.db.commit()
@@ -238,6 +244,7 @@ class VoucherTests(unittest.TestCase):
         self.assertIsNone(result['second_payment'])
         self.assertEqual(result['voucher_charged'],22)
         self.assertEqual(self.scalar('SELECT change_due FROM sales'),0)
+        self.assertEqual(self.scalar('SELECT balance_cents FROM cash_drawer'), 1250)
     def test_empty_voucher_is_declined(self):
         self.db.execute('UPDATE financial_aid_vouchers SET balance=0');self.db.commit()
         with self.assertRaises(VoucherCheckoutError) as caught:self.pay(second_payment={'method':'cash','cash_tendered':50})

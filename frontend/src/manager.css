@@ -35,6 +35,10 @@ section[aria-labelledby='manager-heading'] [role='status']:not(:empty) { padding
 .apparel-stock-form fieldset { max-width: 440px; display: grid; gap: 12px; }
 .apparel-stock-form label { display: grid; gap: 5px; }
 .apparel-stock-form button { justify-self: start; }
+.cash-drawer-settings fieldset { max-width: 440px; display: grid; gap: 12px; }
+.cash-drawer-settings label { display: grid; gap: 5px; }
+.cash-drawer-settings button { justify-self: start; }
+.cash-drawer-warning { background: #fff4df; color: #713e15; border: 1px solid #ebcb98; border-radius: 8px; padding: 12px 15px; }
 .manager-student-return { margin-top: 28px; background: white; color: var(--green); border-color: #ccdcca; font-size: 12px; }
 @media (max-width: 600px) { .manager-actions { flex-direction: column; } .manager-actions button { text-align: left; } }
 

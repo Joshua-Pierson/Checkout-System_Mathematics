@@ -13,6 +13,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
 from card_payment import CardDeclined, authorize_card
+from cash_drawer import record_drawer_cash
 from tax_dao import EFFECTIVE_TAX_RATE_SQL
 
 CENT = Decimal("0.01")
@@ -206,6 +207,8 @@ class SalesDAO:
                     (line["quantity"], line["item_id"]),
                 )
 
+            if payment_method == "cash":
+                record_drawer_cash(cursor, total)
             conn.commit()
         except Exception:
             conn.rollback()

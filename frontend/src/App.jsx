@@ -66,7 +66,7 @@ export default function App() {
           onPaymentComplete={() => setInventoryVersion((version) => version + 1)} dispatch={dispatch} active={view === 'student'} />
       </section>
       {view === 'staff' && <section aria-label="Staff access">
-        {canOverride ? <StaffWorkspace {...inventory} cart={transaction.cart} dispatch={dispatch}
+        {canOverride ? <StaffWorkspace {...inventory} cart={transaction.cart} dispatch={dispatch} drawerRefresh={inventoryVersion}
           onSaved={() => { dispatch({ type: 'cancel' }); setInventoryVersion((version) => version + 1); }}
           onStudent={() => setView('student')} /> : <StaffLogin key="staff-login" portal="staff" />}
       </section>}
